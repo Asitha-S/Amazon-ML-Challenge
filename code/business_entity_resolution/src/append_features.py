@@ -82,20 +82,20 @@ def main():
         for i in range(pf.num_row_groups):
             rg = pf.read_row_group(i, columns=["s1_idx", "c_idx"])
             a, b = rg["s1_idx"].to_numpy(), rg["c_idx"].to_numpy()
-            rows = np.arange(len(a))
+            sub = np.arange(len(a))
             if keep_pruner is not None:  # only rows a pruner setting at least this loose can keep; others NaN
                 cands = add_block_group_features(pf.read_row_group(i).to_pandas())
                 score = keep_pruner.predict(cands[pruner.PRUNE_FEATS].to_numpy(np.float32))
-                rows = np.flatnonzero(pruner.keep_mask(cands, keep_setting, score))
+                sub = np.flatnonzero(pruner.keep_mask(cands, keep_setting, score))
                 del cands
-            n_done += len(rows)
-            A = {k: (v.take(pa.array(a[rows])) if isinstance(v, pa.Array) else v[a[rows]]) for k, v in t1.items()}
-            B = {k: (v.take(pa.array(b[rows])) if isinstance(v, pa.Array) else v[b[rows]]) for k, v in t23.items()}
-            cols = G["fn"](A, B, ctx) if len(rows) else {k: np.zeros(0) for k in G["names"]}
+            n_done += len(sub)
+            A = {k: (v.take(pa.array(a[sub])) if isinstance(v, pa.Array) else v[a[sub]]) for k, v in t1.items()}
+            B = {k: (v.take(pa.array(b[sub])) if isinstance(v, pa.Array) else v[b[sub]]) for k, v in t23.items()}
+            cols = G["fn"](A, B, ctx) if len(sub) else {k: np.zeros(0) for k in G["names"]}
             full = {}
             for k in G["names"]:
                 x = np.full(len(a), np.nan, dtype=np.float32)
-                x[rows] = np.asarray(cols[k], dtype=np.float32)
+                x[sub] = np.asarray(cols[k], dtype=np.float32)
                 full[k] = x
             tbl = pa.table(full)
             writer = writer or pq.ParquetWriter(out, tbl.schema)

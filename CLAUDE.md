@@ -164,12 +164,26 @@ listed, US 5) plus digit-lookalike typos (6lobal, 8alaji); test France: farmacie
 - Restored: group B default version back to 1 (models v2), B v1 sidecars recomputed for train + test; v2 rescore
   verified against work/submission_v2 (see below). output/ is v2.
 
+### 2026-09-26 evening: group F, looser pruner, more training data
+- Group F (features.py: name/address explainability via one-to-one token alignment, house-number relation code,
+  name uniqueness counts, IDF-weighted overlap; worker pool): CV 0.9797 (+0.0009) but LOCO US->India 0.9402 (v2
+  0.9421): rejected by the gate. Sidecars exist for train (train_pairs_*_0.F.parquet); not computed for test.
+- Pruner th:0.01:12 (v2 features): CV 0.9800 (th:0.02:10 0.9794), 6.49 cands/S1 on train, 99.25% of positives kept.
+- v6 = v2 features + th:0.01:12 (models_v6.pkl). v7 = same settings trained on train_pairs_*_[01] (seed 0: 100k S1,
+  seed 1: 300k disjoint S1 per country; build_pairs --exclude-seed 0; recall India 0.9761, US 0.9834):
+  *CV 0.9815 (India 0.9791, US 0.9839) over 800k sampled S1 (not the same evaluation set as v6's 200k).
+  Both validated (--check-ids PASS, 0 subset violations). v7 --final peak RSS 8.7 GB (32M-pair pruner matrix kept
+  for the final pruner refit); build_pairs US seed 1 peak 6.7 GB.
+- train.py now offsets ids per country (consistent across sample files); build_pairs writes features in chunks.
+
 ### Submission log
 | version | date | model | cands/S1 (Fr / In / US) | pred/S1 (Fr / In / US) | empty % (Fr / In / US) | files | CV | public LB |
 |---|---|---|---|---|---|---|---|---|
 | v1 | 2026-09-26 | two-stage, 57 feats, no pruning | 45.5 / 42.8 / 42.4 | 3.20 / 3.28 / 3.35 | 5.69 / 5.78 / 5.73 | cp 983 MB, mr 96 MB | 0.9753 | **0.966** |
 | v2 | 2026-09-26 | + pruner th:0.03:8, C+B+A | 5.84 / 5.75 / 5.92 | 2.94 / 3.25 / 3.33 | 6.77 / 6.04 / 5.81 | cp 152 MB, mr 95 MB | 0.9788 | **0.971** |
 | v3b A/B candidate (work/submission_v3b) | 2026-09-26 | v2 + group B v3 (learned appended words) | same as v2 | 3.01 / 3.21 / 3.28 | 6.57 / 6.13 / 5.92 | same sizes | 0.9786 | |
+| v6 candidate (work/submission_v6) | 2026-09-26 | v2 features + pruner th:0.01:12 | 7.50 / 7.56 / 7.31 | 2.98 / 3.29 / 3.35 | 6.67 / 5.94 / 5.79 | cp 189 MB, mr 95 MB | 0.9800 | |
+| v7 candidate (work/submission_v7) | 2026-09-26 | v6 + 300k more S1 per country (seed 1) | 7.62 / 7.50 / 7.28 | 2.98 / 3.29 / 3.35 | 6.70 / 5.94 / 5.77 | cp 188 MB, mr 95 MB | 0.9815* | |
 
 v2 = branch `submission-2` on GitHub (Asitha-S/Amazon-ML-Challenge; code at 841229e + gzipped outputs, models, logs).
 v3b (`train.py --final ... --group-version B=3 --tag v3b`, models work/models_v3b.pkl, B v3 sidecars needed to rescore):
