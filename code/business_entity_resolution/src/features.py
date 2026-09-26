@@ -7,9 +7,12 @@ Same FEATURE_NAMES, order and values as the previous per-pair Python version (be
 checks equality within 1e-6 on real candidate pairs). Threads only, no worker processes:
 chunks of 100k pairs run 4 at a time.
 """
+import os
 from concurrent.futures import ThreadPoolExecutor
+from multiprocessing import Pool
 
 import numpy as np
+import pandas as pd
 import pyarrow as pa
 import pyarrow.compute as pc
 from rapidfuzz import fuzz, process
@@ -455,3 +458,163 @@ GROUPS["B"] = dict(
 # B versions: 1 = hand-written India/US appended list (models v2); 2 = raw learned list (v3, rejected);
 # 3 = learned list minus digits / pseudo-words / distractors / honorifics / short / legal / alias keywords, with
 #     precedence num > leg > pw > distractor (oth) > gen > oth (v3b)
+
+
+# ================================================================ group F: explainability + uniqueness
+# a. candidate name tokens aligned one-to-one to S1 tokens (exact, then typo-tolerant: Levenshtein <= 2 (<= 1 for
+#    tokens under 5 chars) or JW >= 0.9 after the lookalike map); unaligned candidate tokens labelled, unaligned S1
+#    tokens counted as dropped. b. address tokens aligned the same way, house-number relation as a code.
+# c. uniqueness of the candidate name (same-name counts in S1 and S2/S3 of the split + country), IDF-weighted overlap.
+F_LOOK = str.maketrans({"5": "s", "0": "o", "1": "l"})
+F_LABELS = ["leg", "hon", "gen", "pw", "alias", "dig", "unexp"]
+HN_REL = {"equal": 0, "contains": 1, "edit1": 2, "leading_zero": 3, "extra_number": 4, "different": 5, "missing": 6}
+_F_CTX = {}
+
+
+def _f_init(ctx):
+    _F_CTX.clear()
+    _F_CTX.update(ctx)
+
+
+def _typo_ok(t, u):
+    if min(len(t), len(u)) < 3:
+        return False
+    variants = {t, t.translate(F_LOOK), t.translate(F_LOOK).replace("l", "i")}
+    lim = 2 if min(len(t), len(u)) >= 5 else 1
+    return any(Levenshtein.distance(v, u) <= lim or JaroWinkler.normalized_similarity(v, u) >= 0.9 for v in variants)
+
+
+def _align(A, B):
+    """one-to-one alignment of token lists -> (n_exact, n_typo, unaligned B tokens, unaligned A tokens)."""
+    free = list(A)
+    rest, n_ex = [], 0
+    for t in B:
+        if t in free:
+            free.remove(t)
+            n_ex += 1
+        else:
+            rest.append(t)
+    unal, n_ty = [], 0
+    for t in rest:
+        j = next((i for i, u in enumerate(free) if _typo_ok(t, u)), -1)
+        if j >= 0:
+            free.pop(j)
+            n_ty += 1
+        else:
+            unal.append(t)
+    return n_ex, n_ty, unal, free
+
+
+def _label(t):
+    if any(ch.isdigit() for ch in t):
+        return "dig"
+    if t in LEGAL_SUFFIX or t in FR_LEGAL or (len(t) >= 3 and max(JaroWinkler.normalized_similarity(t, s) for s in _LEGAL3) >= 0.9):
+        return "leg"
+    if t in HONORIFIC:
+        return "hon"
+    if t in GENERIC_APPENDED:
+        return "gen"
+    if t in ALIAS_KEYWORDS:
+        return "alias"
+    if _is_pseudo(t, _F_CTX):
+        return "pw"
+    return "unexp"
+
+
+def _hn_rel(ha, hb, nums_a, nums_b, raw_b):
+    if not ha or not hb:
+        return HN_REL["missing"]
+    if ha == hb:
+        extra = set(nums_b.split()) - set(nums_a.split())
+        if extra:
+            return HN_REL["extra_number"]
+        if any(tok.lstrip("#(").startswith("0") and tok.strip("#()").lstrip("0") == ha for tok in raw_b.split()):
+            return HN_REL["leading_zero"]
+        return HN_REL["equal"]
+    if ha in hb or hb in ha:
+        return HN_REL["contains"]
+    if len(ha) == len(hb) and Levenshtein.distance(ha, hb) == 1:
+        return HN_REL["edit1"]
+    return HN_REL["different"]
+
+
+def _f_chunk(args):
+    na, nb, aa, ab, ha, hb, ma, mb, rb = args
+    n = len(na)
+    out = np.zeros((n, 11 + 4 + 1), dtype=np.float32)
+    unexp, dropped = [], []
+    for i in range(n):
+        ex, ty, un, fr = _align(na[i].split(), nb[i].split())
+        labs = [_label(t) for t in un]
+        out[i, 0], out[i, 1] = ex, ty
+        for j, L in enumerate(F_LABELS):
+            out[i, 2 + j] = labs.count(L)
+        out[i, 9] = len(fr)
+        unexp.append(" ".join(t for t, L in zip(un, labs) if L == "unexp"))
+        dropped.append(" ".join(fr))
+        aex, aty, aun, afr = _align(aa[i].split(), ab[i].split())
+        out[i, 11], out[i, 12] = aex, aty
+        out[i, 13] = sum(1 for t in aun if not any(ch.isdigit() for ch in t))
+        out[i, 14] = len(afr)
+        out[i, 15] = _hn_rel(ha[i], hb[i], ma[i], mb[i], rb[i])
+    return out, unexp, dropped
+
+
+def prep_f(t1, t23, log=print):
+    ctx = prep_vocab(t1, t23, log)
+    n23 = len(t23["name_core"])
+    df23 = _doc_freq(t23["name_core"])
+    ctx["idf"] = {w: float(np.log(n23 / c)) for w, c in df23.items()}
+    ctx["idf_max"] = float(np.log(n23))
+    c1 = pd.Series(np.asarray(t1["name_core"], dtype=object)).value_counts()
+    c23 = pd.Series(np.asarray(t23["name_core"], dtype=object)).value_counts()
+    ctx["cnt1"], ctx["cnt23"] = c1, c23
+    ctx["_pool"] = Pool(max(1, (os.cpu_count() or 4) - 2), initializer=_f_init,
+                        initargs=({k: ctx[k] for k in ("pw_words", "endings", "s1_common")},))
+    log(f"    group F: idf over {len(ctx['idf'])} name tokens; {len(c1)} distinct S1 names, {len(c23)} distinct S2/S3 names")
+    return ctx
+
+
+def _max_idf(strings, idf, default):
+    return np.array([max((idf.get(t, default) for t in s.split()), default=0.0) for s in strings], dtype=np.float32)
+
+
+def group_f(A, B, ctx):
+    n = len(A["name_core"])
+    cols = [A["name_core"], B["name_core"], A["addr_full"], B["addr_full"], A["addr_hnum_digits"],
+            B["addr_hnum_digits"], A["addr_nums"], B["addr_nums"], B["business_address"]]
+    L = [c.to_pylist() for c in cols]
+    step = 20_000
+    jobs = [tuple(x[a:a + step] for x in L) for a in range(0, n, step)]
+    parts = ctx["_pool"].map(_f_chunk, jobs)
+    M = np.vstack([p[0] for p in parts])
+    unexp = [s for p in parts for s in p[1]]
+    dropped = [s for p in parts for s in p[2]]
+    names = ["fn_exact", "fn_typo"] + [f"fn_{L_}" for L_ in F_LABELS] + ["fn_dropped"]
+    f = {k: M[:, j] for j, k in enumerate(names)}
+    f["fn_unexp_maxidf"] = _max_idf(unexp, ctx["idf"], ctx["idf_max"])
+    f["fn_dropped_maxidf"] = _max_idf(dropped, ctx["idf"], ctx["idf_max"])
+    f["fa_exact"], f["fa_typo"], f["fa_unexp"], f["fa_dropped"], f["fa_hn_rel"] = (M[:, j] for j in range(11, 16))
+    nb = pd.Series(L[1], dtype=object)
+    f["fu_s1_same"] = nb.map(ctx["cnt1"]).fillna(0).to_numpy(np.float32)
+    f["fu_s23_same"] = nb.map(ctx["cnt23"]).fillna(0).to_numpy(np.float32)
+    T = _Tokens({"na": A["name_core"], "nb": B["name_core"]}, n)
+    w = np.array([ctx["idf"].get(t, ctx["idf_max"]) for t in T.words.to_pylist()], dtype=np.float64)
+    ka, kb = T.keys("na"), T.keys("nb")
+    wsum = lambda k: np.bincount(k // T.V, weights=w[k % T.V], minlength=n)
+    it = np.intersect1d(ka, kb, assume_unique=True)
+    wa, wb, wi = wsum(ka), wsum(kb), wsum(it)
+    f["fu_wjacc"] = np.where(wa + wb - wi > 0, wi / np.maximum(wa + wb - wi, 1e-9), 0.0)
+    f["fu_wcont_ab"] = np.where(wa > 0, wi / np.maximum(wa, 1e-9), 0.0)
+    f["fu_wcont_ba"] = np.where(wb > 0, wi / np.maximum(wb, 1e-9), 0.0)
+    f["fu_empty_exact"] = (~_nz(B["addr_full"]) & _eq(A["name_core"], B["name_core"]) & _nz(A["name_core"])) * 1.0
+    return f
+
+
+F_NAMES = (["fn_exact", "fn_typo"] + [f"fn_{L_}" for L_ in F_LABELS] + ["fn_dropped", "fn_unexp_maxidf",
+           "fn_dropped_maxidf", "fa_exact", "fa_typo", "fa_unexp", "fa_dropped", "fa_hn_rel", "fu_s1_same",
+           "fu_s23_same", "fu_wjacc", "fu_wcont_ab", "fu_wcont_ba", "fu_empty_exact"])
+GROUPS["F"] = dict(names=F_NAMES,
+                   fields=["name_core", "addr_full", "addr_hnum_digits", "addr_nums", "business_address",
+                           "name_alias_flag", "business_name"],
+                   fn=group_f, prep=prep_f, version=1)

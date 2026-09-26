@@ -188,6 +188,10 @@ def run_country(country, models, miss_rate, smoke, rescore, extra_mr=None):
         if km.any():
             F = pd.concat([pfs[g].read_row_group(i).to_pandas() for g in groups], axis=1)
             assert len(F) == len(cands)
+            bad = F[km].isna().any(axis=1).to_numpy()
+            if bad.any():  # a masked feature group (append_features --keep-from) did not cover a kept pair
+                sys.exit(f"[{country}] {int(bad.sum())} kept pairs have NaN features: recompute the masked group "
+                         f"with a looser --prune setting")
             sub = cands[[c for c in cands.columns if c in need]][km]
             p_parts.append(score_rows(sub, F[km].reset_index(drop=True), models, t23))
             s1_parts.append(sub["s1_idx"].values)

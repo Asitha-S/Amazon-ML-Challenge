@@ -1,5 +1,6 @@
 """Append a feature group (features.GROUPS) to the cached pairs of one split, without touching existing
 columns. Usage: python append_features.py <group> <train|test> [--countries A,B] [--force] [--version N]
+       [--keep-from MODELS_PKL --prune SETTING]  (compute only rows that pruner setting keeps; others NaN)
 
 train: work/train_pairs_<country>_0.parquet -> work/train_pairs_<country>_0.<group>.parquet
 test : work/test_cands_<country>.parquet    -> work/test_feats_<country>.<group>.parquet
@@ -14,6 +15,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 import cache
+import pruner
+from model import add_block_group_features
 from blocking import load_country
 from features import GROUPS, _large
 from paths import WORK_DIR
@@ -40,6 +43,12 @@ def main():
     group, split = args[0], args[1]
     countries = args[args.index("--countries") + 1].split(",") if "--countries" in args else None
     G = dict(GROUPS[group])
+    keep_pruner, keep_setting = None, None
+    if "--keep-from" in args:  # e.g. --keep-from work/models_final.pkl --prune th:0.005:14
+        import pickle
+        with open(args[args.index("--keep-from") + 1], "rb") as f:
+            keep_pruner = pickle.load(f)["pruner"]
+        keep_setting = args[args.index("--prune") + 1]
     if "--version" in args:  # recompute an older group version (group B: 1 = models v2, 3 = v3b)
         G["version"] = int(args[args.index("--version") + 1])
     for country, path in pairs_files(split, countries).items():
@@ -62,17 +71,33 @@ def main():
             ctx["b_version"] = version
         pf = pq.ParquetFile(path)
         writer = None
+        n_done = 0
         for i in range(pf.num_row_groups):
             rg = pf.read_row_group(i, columns=["s1_idx", "c_idx"])
             a, b = rg["s1_idx"].to_numpy(), rg["c_idx"].to_numpy()
-            A = {k: (v.take(pa.array(a)) if isinstance(v, pa.Array) else v[a]) for k, v in t1.items()}
-            B = {k: (v.take(pa.array(b)) if isinstance(v, pa.Array) else v[b]) for k, v in t23.items()}
-            cols = G["fn"](A, B, ctx)
-            tbl = pa.table({k: np.asarray(cols[k], dtype=np.float32) for k in G["names"]})
+            rows = np.arange(len(a))
+            if keep_pruner is not None:  # only rows a pruner setting at least this loose can keep; others NaN
+                cands = add_block_group_features(pf.read_row_group(i).to_pandas())
+                score = keep_pruner.predict(cands[pruner.PRUNE_FEATS].to_numpy(np.float32))
+                rows = np.flatnonzero(pruner.keep_mask(cands, keep_setting, score))
+                del cands
+            n_done += len(rows)
+            A = {k: (v.take(pa.array(a[rows])) if isinstance(v, pa.Array) else v[a[rows]]) for k, v in t1.items()}
+            B = {k: (v.take(pa.array(b[rows])) if isinstance(v, pa.Array) else v[b[rows]]) for k, v in t23.items()}
+            cols = G["fn"](A, B, ctx) if len(rows) else {k: np.zeros(0) for k in G["names"]}
+            full = {}
+            for k in G["names"]:
+                x = np.full(len(a), np.nan, dtype=np.float32)
+                x[rows] = np.asarray(cols[k], dtype=np.float32)
+                full[k] = x
+            tbl = pa.table(full)
             writer = writer or pq.ParquetWriter(out, tbl.schema)
             writer.write_table(tbl, row_group_size=max(1, tbl.num_rows))
         writer.close()
-        cache.write_meta(out, group=group, pairs=path, version=G.get("version", 1))
+        cache.write_meta(out, group=group, pairs=path, version=G.get("version", 1),
+                         computed_rows=int(n_done), mask=keep_setting if keep_pruner is not None else None)
+        if isinstance(ctx, dict) and ctx.get("_pool") is not None:
+            ctx["_pool"].close()
         log(f"[{split} {country}] group {group}: {len(G['names'])} columns x {rows} rows ({time.time() - t0:.0f}s)")
 
 

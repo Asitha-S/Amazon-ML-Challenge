@@ -83,6 +83,9 @@ def operators(a, b, ctx):
     return ops or ["none detected"]
 
 
+TAG = sys.argv[2] if len(sys.argv) > 2 else "final"
+
+
 def run(country, oof, gt):
     t0 = time.time()
     s1, s23 = load_country("train", country, COLS)
@@ -112,7 +115,8 @@ def run(country, oof, gt):
     for side, R in (("s1", A), ("cand", B)):
         pairs[f"{side}_name"] = [r["business_name"] for r in R]
         pairs[f"{side}_address"] = [r["business_address"] for r in R]
-    pairs.to_csv(f"{WORK_DIR}/error_analysis_{country}.tsv", sep="\t", index=False)
+    suffix = "" if TAG == "final" else f"_{TAG}"
+    pairs.to_csv(f"{WORK_DIR}/error_analysis_{country}{suffix}.tsv", sep="\t", index=False)
     n_true, n_pred = len(truth), int(selm.sum())
     log(f"\n## {country}: {len(sel)} S1, {n_true} true links; predicted {n_pred}; missed "
         f"{int((truth.stage != 'hit').sum())} ({(truth.stage != 'hit').mean():.2%}); false positives {len(fp)} "
@@ -136,7 +140,8 @@ def run(country, oof, gt):
 
 def main():
     countries = sys.argv[1].split(",") if len(sys.argv) > 1 else ["India", "US"]
-    oof = pd.read_parquet(f"{WORK_DIR}/oof_final.parquet")
+    tag = sys.argv[2] if len(sys.argv) > 2 else "final"
+    oof = pd.read_parquet(f"{WORK_DIR}/oof_{tag}.parquet")
     gt = parse_gt(pd.read_csv(f"{DATA_DIR}/train/train_ground_truth.tsv", sep="\t", dtype=str, keep_default_na=False))
     allp = []
     for c in countries:
