@@ -75,13 +75,30 @@ Windows 11, Python 3.12, 16 CPUs, 15 GB RAM (often only 2-5 GB free), no GPU. Sh
 - `model.py`: BLOCK_FEATS without hit_name; STAGE2_EXTRA without p1_cmax/p1_cgap (cross-S1: train samples miss most
   competing S1, and predict chunks would need a second pass; rev1_*/revgap_* cover it). `decode` = one S1 per
   candidate (highest p) first, then expected-F0.5 per S1 on candidates with p >= 1e-3.
-- `train.py <glob> --final`: F-ordered float32 matrix, LightGBM Dataset.subset folds, lr 0.1 + early stopping (50),
-  inner 3-fold GroupKFold by S1, isotonic on OOF p2, eval over ALL sampled S1 (`metric.macro_f05_counts`).
-  CV / leave-country-out not implemented yet. 22 min on 8.05M pairs.
-- `predict.py [--chunk 50000]`: blocking once per country, then features + group features + stage 1/2 + calibration per
-  S1 chunk (only s1_idx, c_idx, p kept, `work/test_scored_<country>.parquet`), then one-S1-per-candidate + decoder
-  after all chunks. 100k-S1 chunks add ~3 GB on top of the country's base (India base ~3.3 GB), so use 50k.
-  Scoring ~74k pairs/s (features + both models).
+- `cache.py`: cache validity = hash of blocking.py + normalize.py + translit.py in `<file>.meta.json`; feature groups are
+  row-aligned sidecar parquets (`train_pairs_<c>_0.<group>.parquet`, `test_feats_<c>.<group>.parquet`).
+  **Editing blocking.py / normalize.py / translit.py invalidates every cache (re-block ~1 h test + ~35 min train).**
+- `train.py [--cv] [--loco] [--final] [--prune S] [--groups C,B] [--sib] [--tag T]`: one GroupKFold (4 folds, by S1)
+  assignment on all pairs; pruning decided first (OOF pruner on those folds), then features read for kept rows only;
+  stage-1 OOF -> stage 2 on OOF p1 -> isotonic fitted on the other folds; LOCO = train one country (OOF inside it),
+  score the other. Fixed rounds R1=750 / R2=100 at lr 0.1. Datasets with free_raw_data=True (False made subset()
+  copy the raw matrix per fold). Writes work/oof_<tag>.parquet, train_results_<tag>.json, models_<tag>.pkl (--final
+  stores feats, groups, prune setting, a pruner fitted on all pairs, sib flag). Pruned CV+LOCO ~11 min, peak 4.9 GB.
+- `predict.py [--rescore] [--models PKL] [--extra-miss-rate 0.02]`: caches `test_cands_<c>.parquet` (blocking columns,
+  one row group per 50k S1) and `test_feats_<c>.parquet`; per row group: block-group features on the full list ->
+  pruner (models' setting) -> kept pairs only: string group features, stage 1, stage 2 (+ siblings), calibration;
+  then one-S1-per-candidate + decoder per country. `--rescore` never blocks or featurises (v1 models: byte-identical
+  to submission v1, 852 s, 4.1 GB; final v2 models on pruned pairs: 652 s, 3.5 GB). Saves `test_scored_<c>.parquet`.
+- `append_features.py <group> <train|test>`: appends a features.GROUPS group; `pruner.py` (blocking-column LightGBM
+  pruner, settings top:K | th:T:KMAX | cfg:...); `prune_eval.py <oof tag>` (Option A/B table, auto-adopts the
+  smallest setting within 0.002 -> work/prune_choice.json); `siblings.py` (stage-2 sibling support);
+  `ce_export.py` (cross-encoder export); `vocab_report.py` (distractor / pseudo-word vocabularies).
+- Feature groups (features.py): **C** a_in_b, b_in_a (address containment both ways), hd_eq / hd_contain / hd_edit1
+  (hnum_digits), ph_max (max phon_key / phon_key2 ratio), alias_a/b, dom_a/b, dist_b (candidate name has a token with
+  S2/S3 doc-freq >= 100 and 0 in S1, per split+country, unlabeled), pw_a/b (all core tokens pseudo-words: endings learned
+  from S3 alias prefixes, unlabeled). **B** difference tokens by type: nd_{gen,num,leg,pw,oth}_{a,b}, ad_{num,word}_{a,b}.
+  **A** (stage 2, siblings = other candidates with p1 >= 0.7): sib_n, sib_maxp1, sib_name_max/mean (token_set_ratio),
+  sib_addr_max, sib_hn, sib_src_diff. (Address-empty = a_has_a/b and S2/S3 = src already existed.)
 
 ### Model v1 (first submission): trained on 100k S1 per country (India + US), 57 pair features + blocking + group features
 | inner-OOF (isotonic on OOF, optimistic) | macro-F0.5 | predicted/S1 (true 3.46) | empty (singletons) | pair P | pair R |
@@ -98,6 +115,39 @@ validate_submission.py PASS with and without --check-ids; 3 S1 without candidate
 | US | 663,106 | 42.4 | 3.35 | 5.73% | 20.5 min |
 Stage-2 gain: p1 94%, p1_rank 1.9%, p1_gap 1.7%, revgap_full 0.9%. Recall gap: blocking 0.976 / 0.983 vs pair recall
 0.934 / 0.951 -- the decoder is precision-first (F0.5); most lost F comes from recall.
+
+### Model v2 (2026-09-26): honest CV, pruning, feature round (all on the cached 100k-S1 India + US pairs)
+| step | CV India | CV US | CV all | LOCO US->India | LOCO India->US | pred/S1 | pair P | pair R |
+|---|---|---|---|---|---|---|---|---|
+| Phase 2 baseline (all ~40 cands, v1 features) | 0.9711 | 0.9795 | 0.9753 | 0.9000 | 0.9439 | 3.28 | 0.993 | 0.941 |
+| same, restricted to pruner th:0.03:8 (no retrain) | 0.9683 | 0.9786 | 0.9735 | | | 3.26 | | |
+| pruned + retrained (base) | 0.9683 | 0.9787 | 0.9735 | 0.9017 | 0.9465 | 3.26 | 0.994 | 0.935 |
+| + C | 0.9713 | 0.9805 | 0.9759 | 0.9019 | 0.9613 | 3.27 | 0.995 | 0.940 |
+| + C + B | 0.9733 | 0.9814 | 0.9773 | 0.9352 | 0.9636 | 3.28 | 0.995 | 0.943 |
+| **+ C + B + A (final v2)** | **0.9751** | **0.9824** | **0.9788** | **0.9421** | **0.9676** | 3.29 | 0.996 | 0.946 |
+
+Rule: keep a step if CV +0.001 and LOCO not worse by > 0.002 -- all three kept. miss_rate 0.02 decoder: CV 0.9788 (same).
+Stage-2 gain (final): p1 69.5%, p1_gap 22.4%, p1_n05 1.7%, p1_n09 1.3%, p1_max 1.1%, sib_hn 1.0%, b_in_a 0.2%.
+**The LOCO gap is the France risk**: cross-country precision drops (0.93-0.97 vs 0.996); C+B+A closed about half of it.
+Pruning (Phase 3, work/prune_eval_baseline.log): pruner th:0.03:8 = score >= 0.03, at least 1, at most 8 per S1;
+-0.0018 vs the Phase 2 baseline; OOF pruner recall@8 India 0.965 / US 0.977. Option A (tighter blocking cut-offs) is
+dominated: <=10 cands costs -0.0020, <=25 costs -0.0006.
+Vocabularies (vocab_report.py): the unlabeled distractor rule recovers 100% of the EDA's known tokens (India top-40
+listed, US 5) plus digit-lookalike typos (6lobal, 8alaji); test France: farmacie, maisondesant, authority, svcs, sys
+(+ lp/pc/sa/se/e). Cross-encoder export: work/ce_export.parquet, 499,997 rows (409,200 pos + 90,797 hard neg with
+0.02 < OOF p < 0.98; whole S1 groups, 116k of 192k S1), folds = train.py folds, 34.5 MB.
+
+### Submission log
+| version | date | model | cands/S1 (Fr / In / US) | pred/S1 (Fr / In / US) | empty % (Fr / In / US) | files | CV | public LB |
+|---|---|---|---|---|---|---|---|---|
+| v1 | 2026-09-26 | two-stage, 57 feats, no pruning | 45.5 / 42.8 / 42.4 | 3.20 / 3.28 / 3.35 | 5.69 / 5.78 / 5.73 | cp 983 MB, mr 96 MB | 0.9753 | **0.966** |
+| v2 candidate (not submitted) | 2026-09-26 | + pruner th:0.03:8, C+B+A | 5.84 / 5.75 / 5.92 | 2.94 / 3.25 / 3.33 | 6.77 / 6.04 / 5.81 | cp 152 MB, mr 95 MB | 0.9788 | |
+
+v2: validate_submission.py PASS with and without --check-ids; matches subset of candidates (0 violations); 3 S1
+without candidates. v2 vs v1 overlap: France keeps 91.3% of v1 matches (2.6% pruned away, 6.1% kept but below the
+decoder threshold, +0.7% new); India 97.2%, US 98.4%. v1 backup: work/submission_v1/; miss_rate 0.02 variant:
+work/matching_results_mr002.tsv.
+
 - `tests/test_normalize.py`: plain asserts, `python tests/test_normalize.py`. 186 checks pass. KNOWN_FAILURES (tracked, not failing):
   `best ventures ~ besht bhenychars` (phon_key2) and `tech consulting ~ tek kansalting` (covered by phon_key key1 in blocking).
 - `analysis/eda_noise_operators.py`: writes `work/noise_operators.md` and `work/unresolved_translit_review.tsv`.
@@ -108,6 +158,26 @@ addr_hnum, addr_hnum_digits, addr_state, addr_region, addr_street. Prep takes ab
 
 Blocking texts: full = name_core + name_sq + ~phon_key + ~~phon_key2 + addr_full; name = the same name parts plus
 name_sq_full, without the address; addr = addr_full.
+
+## Candidate generation (for the methodology document)
+Pipeline: normalization (transliteration, aliases, legal suffixes, lookalikes, country-aware address tables) ->
+TF-IDF sparse top-k in BOTH directions (every S2/S3 record queries its top-3 S1 by full text and top-1 by address
+over an index of all S1 of its country; every S1 queries its top-30 S2/S3 by full text and top-5 by address) +
+a per-region name blocker (name top-1 within the record's state / French region) -> cheap pruner (50-tree LightGBM on
+blocking scores only: cosines, ranks, reverse top-2, hit flags, group gaps; keep score >= 0.03, 1..8 per S1) -> final
+two-stage model, which scores only the kept pairs (candidate_pairs.tsv is exactly that set).
+Complexity: no all-pairs comparison. Blocking runs per country; each query touches only the posting lists of its
+tokens (max_df 0.005 caps them), so cost is roughly linear in records x k (test: 9.97M S2/S3 + 1.73M S1 blocked in
+~33 min); pair features are computed for candidate pairs only.
+Measured candidates per S1 and recall (train, 100k S1 per country, exact lists):
+
+| stage | cands/S1 India | cands/S1 US | recall India | recall US |
+|---|---|---|---|---|
+| blocking (CONFIG) | 39.8 | 40.7 | 0.9756 | 0.9830 |
+| + pruner th:0.03:8 | 4.9 | 5.1 | 98.3% of retrieved links kept (both countries) | |
+| final predictions (decoded) | 3.26 | 3.31 | pair recall 0.938 | 0.954 |
+
+Test (all S1): blocking 45.5 / 42.8 / 42.4 (France / India / US) -> pruner 5.84 / 5.75 / 5.92 cands/S1.
 
 ## Blocking recall, honest evaluation (block_eval.py, 20k S1 per country)
 Index = ALL S1 of the country. Queries = every S2/S3 linked to the 20k sampled S1 + every other S2/S3 with
@@ -170,14 +240,16 @@ In 6 of 15 the name cores are identical: ranking failures for common names with 
   recall per 5 cands/S1 (mean over India and US); target >= 0.975 recall at <= 50 cands/S1 in both.
 - numpy 2.5's plain `np.unique` is hash-based and ~40x slower than sort+dedupe on int64 keys: use `blocking.uniq`.
 - Load parquets with `blocking.load_country(split, country, cols)`, not `read_parquet(filters=...)`.
+- Never re-block or recompute cached features: use `predict.py --rescore` and `append_features.py`; build_pairs.py
+  skips valid caches. Judge every decision against work/oof_baseline.parquet / the pruned CV (train.py --cv --loco).
+- LightGBM: free_raw_data=True with our own raw matrix; load kept rows only (train.py Data) to stay under ~6 GB.
+- git repo at student_resource/ (dataset/, work/, output/ ignored); commit after each phase. Do not touch
+  cross_encoder/ or packaging/ (another laptop).
 
 ## Backlog (not started)
-- Second submission (requested): new features (address containment both ways, hnum_digits equal/contains/1-edit,
-  max(phon_key, phon_key2) similarity, distractor_token flag from unlabeled per-split/country token counts,
-  pseudo_word_name flag, name_alias_flag / name_had_domain per side; a_has_* and src already exist), hit_rev_* /
-  hit_fwd_* / hit_stname in BLOCK_FEATS, candidate cap 200 per S1 (by max sc; report recall lost on the pools
-  first), GroupKFold CV + leave-country-out (US -> India and reverse) in train.py, top-20 importance. Never use country.
-- Consider a per-S1 candidate cap (p99 ~200, max ~4000) if model memory or time needs it.
+- France is predicted more conservatively by v2 (2.94 vs 3.20 matches/S1); check against the leaderboard. LOCO
+  precision is the main gap: consider country-invariant score normalisation or a cross-encoder score
+  (work/ce_export.parquet) as an extra stage-2 feature.
 - Strip trailing "- <10 digits>" on non-domain names ("Smt Zanskar Clinic Company - 1144736936").
 - Add FIXUPS "on" -> "one" for ಒನ್ (only when followed by a word; "on" also means Om in other scripts).
 - Tokenize "FLATNO##1GULAB..." the same as "Flatno1Gulab..." in addresses.

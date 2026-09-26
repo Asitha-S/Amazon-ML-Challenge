@@ -152,7 +152,7 @@ def score_rows(sub, F, models, t23=None):
 def run_country(country, models, miss_rate, smoke, rescore, extra_mr=None):
     t0 = time.time()
     cands_path = ensure_cache(country, smoke, rescore)
-    groups = models.get("groups", ["base"])
+    groups = ["base"] + [g for g in models.get("groups", []) if g != "base"]  # base features always
     paths = {g: cache.group_path(cands_path, g, "test") for g in groups}
     for g, p in paths.items():
         if not cache.valid(p, rows=cache.read_meta(cands_path)["rows"]):
