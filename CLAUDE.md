@@ -151,6 +151,19 @@ listed, US 5) plus digit-lookalike typos (6lobal, 8alaji); test France: farmacie
   group_versions and models without it are treated as v1, so the v2 models (work/submission_v2/models_v2.pkl) can no
   longer be rescored until B v1 is recomputed. The v2 submission is saved in work/submission_v2/ and is still output/.
 
+### v3b attempt (2026-09-26): filtered appended vocabulary + precedence -- REJECTED by the LOCO gate
+- Group B version 3 (features.appended_exclusion, `append_features.py B <split> --version 3`): learned R=1.2
+  candidates minus digits / learned pseudo-words and endings / distractor tokens / HONORIFIC / length <= 2 /
+  FR_LEGAL or legal-suffix-like / alias keywords; precedence num > leg > pw > distractor (nd_oth) > gen > oth.
+  Kept: train India 58 of 243, train US 45 of 322, test France 28 of 191; all expected words survive
+  (center/services/service/partners; holding, participations, groupe, developpement, international, distribution,
+  associes, france, fils). work/appended_vocab_v3b.log.
+- CV 0.9786 (India 0.9746, US 0.9825; gate >= 0.9783 ok); LOCO US->India 0.9346 (gate >= 0.9401, FAIL), India->US
+  0.9672 (ok). v3 and v3b both land at ~0.934 on US->India vs v2 0.9421: the learned-vocabulary B hurts the US->India
+  transfer whichever way the list is cleaned (the US list keeps location words southside/riverside/westgate).
+- Restored: group B default version back to 1 (models v2), B v1 sidecars recomputed for train + test; v2 rescore
+  verified against work/submission_v2 (see below). output/ is v2.
+
 ### Submission log
 | version | date | model | cands/S1 (Fr / In / US) | pred/S1 (Fr / In / US) | empty % (Fr / In / US) | files | CV | public LB |
 |---|---|---|---|---|---|---|---|---|

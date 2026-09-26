@@ -264,7 +264,7 @@ def compute_features(s1_tbl, s23_tbl, s1_idx, c_idx, workers=None, chunk=100_000
 # ================================================================ appended feature groups
 # Vocabularies are learned per split and country from UNLABELED records (prep sees the whole country's
 # S1 and S2/S3 tables of that split); nothing uses the country itself as a feature.
-from normalize import LEGAL_SUFFIX  # noqa: E402
+from normalize import LEGAL_SUFFIX, HONORIFIC  # noqa: E402
 
 GENERIC_APPENDED = {"center", "centre", "services", "service", "partners", "enterprises", "plus"}
 DISTRACTOR_MIN_S23 = 100
@@ -276,14 +276,46 @@ APPENDED_R, APPENDED_MIN_DF23, APPENDED_EPS = 1.2, 100, 1e-6
 FR_LEGAL = {"ei", "eirl", "cie", "sarl", "sas", "sasu", "eurl", "sci", "snc", "sa"}
 
 
-def appended_words(names1, names23, R=None):
-    """Unsupervised per split + country: tokens with (df23 / n23) / (df1 / n1 + EPS) >= R, df23 >= MIN_DF23,
-    not purely digits (document frequencies of name_full tokens; no labels)."""
+ALIAS_KEYWORDS = {"dba", "aka", "fka", "formerly", "known", "nee", "née"}
+_LEGAL3 = sorted(s for s in LEGAL_SUFFIX if len(s) >= 3)
+
+
+def appended_ratios(names1, names23, R=None):
+    """Unsupervised per split + country: {token: ratio} for tokens with (df23 / n23) / (df1 / n1 + EPS) >= R,
+    df23 >= MIN_DF23, not purely digits (document frequencies of name_full tokens; no labels)."""
     R = APPENDED_R if R is None else R
     df1, df23 = _doc_freq(names1), _doc_freq(names23)
     n1, n23 = len(names1), len(names23)
-    return {w for w, c in df23.items() if c >= APPENDED_MIN_DF23 and not w.isdigit()
-            and (c / n23) / (df1.get(w, 0) / n1 + APPENDED_EPS) >= R}
+    out = {}
+    for w, c in df23.items():
+        if c >= APPENDED_MIN_DF23 and not w.isdigit():
+            r = (c / n23) / (df1.get(w, 0) / n1 + APPENDED_EPS)
+            if r >= R:
+                out[w] = r
+    return out
+
+
+def appended_words(names1, names23, R=None):
+    return set(appended_ratios(names1, names23, R))
+
+
+def appended_exclusion(w, ctx):
+    """Why a learned appended candidate is NOT a generic appended word (None = keep). Group B v3 filter."""
+    if any(ch.isdigit() for ch in w):
+        return "digit"
+    if w in ctx["pw_words"] or any(w.endswith(e) for e in ctx["endings"]):
+        return "pseudo-word"
+    if w in ctx["distract"]:
+        return "distractor"
+    if w in HONORIFIC:
+        return "honorific"
+    if len(w) <= 2:
+        return "short"
+    if w in FR_LEGAL or max(JaroWinkler.normalized_similarity(w, s) for s in _LEGAL3) >= 0.9:
+        return "legal"
+    if w in ALIAS_KEYWORDS:
+        return "alias keyword"
+    return None
 PW_MIN_WORDS, PW_MIN_SHARE, PW_S1_COMMON = 10, 0.8, 5
 
 
@@ -324,10 +356,16 @@ def prep_vocab(t1, t23, log=print):
     s1_common = {w for w, c in df1.items() if c >= PW_S1_COMMON}
     log(f"    vocab: {len(distract)} distractor tokens, {len(pw)} alias pseudo-words, {len(endings)} pseudo endings "
         f"(e.g. {sorted(endings)[:12]})")
-    appended = appended_words(t1["name_full"], t23["name_full"]) if "name_full" in t1 else set()
-    if appended:
-        log(f"    appended-word vocabulary (R={APPENDED_R}): {len(appended)} tokens")
-    return dict(distract=distract, endings=endings, s1_common=s1_common, pw_words=pw, appended=appended)
+    ctx = dict(distract=distract, endings=endings, s1_common=s1_common, pw_words=pw, appended=set(), appended_ratio={},
+               appended_dropped={})
+    if "name_full" in t1:
+        ratio = appended_ratios(t1["name_full"], t23["name_full"])
+        why = {w: appended_exclusion(w, ctx) for w in ratio}
+        ctx["appended"] = {w for w, y in why.items() if y is None}
+        ctx["appended_ratio"] = {w: ratio[w] for w in ctx["appended"]}
+        ctx["appended_dropped"] = {w: y for w, y in why.items() if y is not None}
+        log(f"    appended-word vocabulary (R={APPENDED_R}): {len(ratio)} candidates -> {len(ctx['appended'])} kept")
+    return ctx
 
 
 def _is_pseudo(w, ctx):
@@ -376,13 +414,19 @@ def group_b(A, B, ctx):
     T = _Tokens({"na": A["name_core"], "nb": B["name_core"], "aa": A["addr_full"], "ab": B["addr_full"]}, n)
     words = T.words.to_pylist()
     dig = T.digit()
-    fr_leg = np.array([w in FR_LEGAL for w in words], dtype=bool)
-    # appended words learned per split + country (v2 used the hand-written India/US GENERIC_APPENDED list)
-    gen = np.array([w in ctx["appended"] for w in words], dtype=bool) & ~dig & ~fr_leg
-    suffixes = sorted(s for s in LEGAL_SUFFIX if len(s) >= 3)
-    jw = process.cdist(words, suffixes, scorer=JaroWinkler.normalized_similarity, dtype=np.float32, workers=-1)
-    leg = (fr_leg | (jw.max(axis=1) >= 0.9)) & ~dig & ~gen
-    pw = np.array([_is_pseudo(w, ctx) for w in words], dtype=bool) & ~gen & ~leg
+    jw = process.cdist(words, _LEGAL3, scorer=JaroWinkler.normalized_similarity, dtype=np.float32, workers=-1)
+    if ctx.get("b_version", GROUPS["B"]["version"]) == 1:
+        # version 1 (models v2): hand-written India/US appended list, precedence gen > leg > pw > oth
+        gen = np.array([w in GENERIC_APPENDED for w in words], dtype=bool)
+        leg = (jw.max(axis=1) >= 0.9) & ~dig & ~gen
+        pw = np.array([_is_pseudo(w, ctx) for w in words], dtype=bool) & ~gen & ~leg
+    else:
+        # version 3: num > leg > pw > distractor (counted in oth) > gen (learned appended words) > oth
+        fr_leg = np.array([w in FR_LEGAL for w in words], dtype=bool)
+        leg = (fr_leg | (jw.max(axis=1) >= 0.9)) & ~dig
+        pw = np.array([_is_pseudo(w, ctx) for w in words], dtype=bool) & ~dig & ~leg
+        dist = np.array([w in ctx["distract"] for w in words], dtype=bool) & ~dig & ~leg & ~pw
+        gen = np.array([w in ctx["appended"] for w in words], dtype=bool) & ~dig & ~leg & ~pw & ~dist
     oth = ~(dig | gen | leg | pw)
     f = {}
     ka, kb = T.keys("na"), T.keys("nb")
@@ -407,4 +451,7 @@ GROUPS["B"] = dict(
     names=[f"nd_{t}_{s}" for t in ("gen", "num", "leg", "pw", "oth") for s in ("a", "b")]
     + ["ad_num_a", "ad_num_b", "ad_word_a", "ad_word_b"],
     fields=["name_core", "name_full", "addr_full", "name_alias_flag", "business_name"],
-    fn=group_b, prep=prep_vocab, version=2)  # v2: learned appended words for nd_gen, French legal forms in nd_leg
+    fn=group_b, prep=prep_vocab, version=1)  # default = v1 (models v2); v3b logic via --version 3
+# B versions: 1 = hand-written India/US appended list (models v2); 2 = raw learned list (v3, rejected);
+# 3 = learned list minus digits / pseudo-words / distractors / honorifics / short / legal / alias keywords, with
+#     precedence num > leg > pw > distractor (oth) > gen > oth (v3b)

@@ -1,5 +1,5 @@
 """Append a feature group (features.GROUPS) to the cached pairs of one split, without touching existing
-columns. Usage: python append_features.py <group> <train|test> [--countries A,B] [--force]
+columns. Usage: python append_features.py <group> <train|test> [--countries A,B] [--force] [--version N]
 
 train: work/train_pairs_<country>_0.parquet -> work/train_pairs_<country>_0.<group>.parquet
 test : work/test_cands_<country>.parquet    -> work/test_feats_<country>.<group>.parquet
@@ -39,7 +39,9 @@ def main():
     args = sys.argv[1:]
     group, split = args[0], args[1]
     countries = args[args.index("--countries") + 1].split(",") if "--countries" in args else None
-    G = GROUPS[group]
+    G = dict(GROUPS[group])
+    if "--version" in args:  # recompute an older group version (group B: 1 = models v2, 3 = v3b)
+        G["version"] = int(args[args.index("--version") + 1])
     for country, path in pairs_files(split, countries).items():
         t0 = time.time()
         if not cache.valid(path):
@@ -56,6 +58,8 @@ def main():
         t1, t23 = _columns(s1, G["fields"]), _columns(s23, G["fields"])
         del s1, s23
         ctx = G["prep"](t1, t23, log) if G.get("prep") else None
+        if isinstance(ctx, dict):
+            ctx["b_version"] = version
         pf = pq.ParquetFile(path)
         writer = None
         for i in range(pf.num_row_groups):
