@@ -137,6 +137,20 @@ listed, US 5) plus digit-lookalike typos (6lobal, 8alaji); test France: farmacie
 (+ lp/pc/sa/se/e). Cross-encoder export: work/ce_export.parquet, 499,997 rows (409,200 pos + 90,797 hard neg with
 0.02 < OOF p < 0.98; whole S1 groups, 116k of 192k S1), folds = train.py folds, 34.5 MB.
 
+### v3 attempt (2026-09-26): learned appended-word vocabulary in group B -- REJECTED by the LOCO gate
+- appended_vocab.py / features.appended_words: name_full tokens with (df23/n23) / (df1/n1 + 1e-6) >= R, df23 >= 100,
+  not digits; R = 1.2 = largest R containing center/services/service/partners on train India AND US (ratios 1.6-12.6)
+  and all 9 expected French words on test France (france 1.2, fils 1.5). Lists: India 243, US 322, France 191 tokens.
+- group B version 2: nd_gen uses the learned list, nd_leg also counts FR_LEGAL (ei, eirl, cie, sarl, sas, sasu, eurl,
+  sci, snc, sa). CV 0.9785 (v2 0.9788, -0.0003 ok) but LOCO US->India 0.9341 (v2 0.9421, -0.0080, gate fails);
+  India->US 0.9679 (+0.0003). Not trained --final, not deployed.
+- Cause: the lists are dominated by tokens that never occur in S1 (digit typos 6roup/8alaji, pseudo-words
+  avivera/deltakor, India distractor shop words bekari/hardaveyar), which move out of nd_pw/nd_oth into nd_gen with a
+  country-specific mix. Next try: require df1 >= ~20 (real S1 words only) and give pw/leg precedence over gen.
+- **State**: the B sidecars (train + test) are now version 2 (cache.group_valid / GROUPS["B"]["version"]); models record
+  group_versions and models without it are treated as v1, so the v2 models (work/submission_v2/models_v2.pkl) can no
+  longer be rescored until B v1 is recomputed. The v2 submission is saved in work/submission_v2/ and is still output/.
+
 ### Submission log
 | version | date | model | cands/S1 (Fr / In / US) | pred/S1 (Fr / In / US) | empty % (Fr / In / US) | files | CV | public LB |
 |---|---|---|---|---|---|---|---|---|

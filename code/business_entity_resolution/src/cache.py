@@ -59,6 +59,12 @@ def valid(path, rows=None):
     return rows is None or m.get("rows") == rows
 
 
+def group_valid(path, rows, version):
+    """A feature-group sidecar is usable if valid() and written by the same group version (legacy files: 1)."""
+    m = read_meta(path)
+    return valid(path, rows=rows) and (m or {}).get("version", 1) == version
+
+
 def group_path(pairs_path, group, split):
     """Sidecar parquet of a feature group for a cached pairs file."""
     stem = pairs_path[:-len(".parquet")]

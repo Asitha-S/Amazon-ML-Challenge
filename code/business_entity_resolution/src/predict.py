@@ -154,9 +154,13 @@ def run_country(country, models, miss_rate, smoke, rescore, extra_mr=None):
     cands_path = ensure_cache(country, smoke, rescore)
     groups = ["base"] + [g for g in models.get("groups", []) if g != "base"]  # base features always
     paths = {g: cache.group_path(cands_path, g, "test") for g in groups}
+    versions = models.get("group_versions", {})  # models trained before versioning used v1 groups
     for g, p in paths.items():
-        if not cache.valid(p, rows=cache.read_meta(cands_path)["rows"]):
-            sys.exit(f"feature group {g} not cached for {country}: run append_features.py {g} test")
+        rows = cache.read_meta(cands_path)["rows"]
+        ok = cache.valid(p, rows=rows) if g == "base" else cache.group_valid(p, rows, versions.get(g, 1))
+        if not ok:
+            sys.exit(f"feature group {g} (version {versions.get(g, 1)}) not cached for {country}: "
+                     f"run append_features.py {g} test")
     t_score = time.time()
     n1 = cache.read_meta(cands_path)["n_s1"]
     prune = models.get("prune")

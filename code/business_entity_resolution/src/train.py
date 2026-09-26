@@ -137,9 +137,11 @@ class Data:
         for fi, f in enumerate(files):
             lo, hi = np.searchsorted(kept, [starts[fi], starts[fi + 1]])
             idx = kept[lo:hi] - starts[fi]
-            srcs = [(f, base_cols)] + [(cache.group_path(f, g, "train"), GROUPS[g]["names"]) for g in groups]
-            for path, cols in srcs:
-                assert cache.valid(path, rows=sizes[fi]), f"{path} missing or stale: run append_features.py"
+            srcs = [(f, base_cols, None)] + [(cache.group_path(f, g, "train"), GROUPS[g]["names"],
+                                                GROUPS[g].get("version", 1)) for g in groups]
+            for path, cols, ver in srcs:
+                ok = cache.valid(path, rows=sizes[fi]) if ver is None else cache.group_valid(path, sizes[fi], ver)
+                assert ok, f"{path} missing, stale or wrong group version: run append_features.py"
                 for c in cols:
                     self.X[lo:hi, self.feats1.index(c)] = pq.read_table(path, columns=[c])[c].to_numpy()[idx]
         if prune:  # string group features over the kept pairs (predict.py computes them the same way)
@@ -298,7 +300,7 @@ def main():
         out = f"{WORK_DIR}/models_{tag}.pkl"
         with open(out, "wb") as f:
             pickle.dump({"m1": m1, "m2": m2, "cal": cal, "feats1": D.feats1, "feats2": feats2, "groups": groups,
-                         "prune": prune, "pruner": prune_model, "sib": sib is not None, "cv": results.get("cv")}, f)
+                         "group_versions": {g: GROUPS[g].get("version", 1) for g in groups}, "prune": prune, "pruner": prune_model, "sib": sib is not None, "cv": results.get("cv")}, f)
         log(f"saved {out}")
     with open(f"{WORK_DIR}/train_results_{tag}.json", "w") as f:
         json.dump(results, f, indent=1)

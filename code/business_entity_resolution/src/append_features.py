@@ -46,9 +46,12 @@ def main():
             sys.exit(f"{path} missing or stale for code hash {cache.code_hash()}")
         out = cache.group_path(path, group, split)
         rows = cache.read_meta(path)["rows"]
-        if cache.valid(out, rows=rows) and "--force" not in args:
-            log(f"[{split} {country}] group {group} already cached: {out}")
+        version = G.get("version", 1)
+        if cache.group_valid(out, rows, version) and "--force" not in args:
+            log(f"[{split} {country}] group {group} v{version} already cached: {out}")
             continue
+        if cache.read_meta(out):
+            log(f"[{split} {country}] replacing stale group {group} sidecar (v{cache.read_meta(out).get('version', 1)} -> v{version})")
         s1, s23 = load_country(split, country, G["fields"])
         t1, t23 = _columns(s1, G["fields"]), _columns(s23, G["fields"])
         del s1, s23
@@ -65,7 +68,7 @@ def main():
             writer = writer or pq.ParquetWriter(out, tbl.schema)
             writer.write_table(tbl, row_group_size=max(1, tbl.num_rows))
         writer.close()
-        cache.write_meta(out, group=group, pairs=path)
+        cache.write_meta(out, group=group, pairs=path, version=G.get("version", 1))
         log(f"[{split} {country}] group {group}: {len(G['names'])} columns x {rows} rows ({time.time() - t0:.0f}s)")
 
 
