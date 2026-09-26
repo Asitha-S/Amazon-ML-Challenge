@@ -2,7 +2,7 @@
 entities, run the reverse blockers over ALL S2/S3 of the country (index = all S1) and the forward
 blockers for the sampled S1, compute pair + group features, label with ground truth.
 
-Usage: python build_pairs.py <country> <n_s1> [seed=0] [--smoke] [--force]
+Usage: python build_pairs.py <country> <n_s1> [seed=0] [--smoke] [--force] [--exclude-seed K]
   Skips when the output is cached and valid (cache.code_hash unchanged).
   --smoke : a quick end-to-end slice: the sampled S1 + 20k other S1, their linked S2/S3 + 60k others.
 Writes work/train_pairs_<country>_<seed>[_smoke].parquet (pairs) and ..._s1.parquet (every sampled
@@ -22,6 +22,9 @@ from features import compute_features, FEATURE_NAMES, FIELDS
 from metric import parse_gt
 from model import add_group_features
 from paths import WORK_DIR, DATA_DIR
+
+
+CHUNK_S1 = 25_000  # S1 per feature chunk / parquet row group
 
 
 def log(m):
@@ -47,7 +50,13 @@ def main():
     ids1, ids23 = ids1["entity_id"].to_numpy(), ids23["entity_id"].to_numpy()
     gt = parse_gt(pd.read_csv(f"{DATA_DIR}/train/train_ground_truth.tsv", sep="\t", dtype=str, keep_default_na=False))
     rng = np.random.default_rng(seed)
-    sel = np.sort(rng.choice(len(ids1), min(n, len(ids1)), replace=False)).astype(np.int32)
+    pool = np.arange(len(ids1))
+    if "--exclude-seed" in sys.argv:  # sample disjoint from an earlier sample (no S1 in two files)
+        ex = int(sys.argv[sys.argv.index("--exclude-seed") + 1])
+        prev = pd.read_parquet(f"{WORK_DIR}/train_pairs_{country}_{ex}_s1.parquet")["s1_idx"].values
+        pool = np.setdiff1d(pool, prev)
+        log(f"excluding the {len(prev)} S1 of seed {ex}")
+    sel = np.sort(rng.choice(pool, min(n, len(pool)), replace=False)).astype(np.int32)
     pos23 = pd.Index(ids23)
     ti = np.repeat(sel, [len(gt[e]) for e in ids1[sel]])
     tc = pos23.get_indexer([m for e in ids1[sel] for m in gt[e]])
@@ -88,23 +97,32 @@ def main():
     s1_tbl = pa.Table.from_pandas(s1[FIELDS], preserve_index=False)
     s23_tbl = pa.Table.from_pandas(s23[FIELDS], preserve_index=False)
     del s1, s23
-    F = compute_features(s1_tbl, s23_tbl, pairs["s1_idx"].values, pairs["c_idx"].values, log=log)
+    # features in chunks of complete S1 groups (pairs are sorted by s1_idx), one parquet row group each
+    s1v = pairs["s1_idx"].values
+    starts = np.flatnonzero(np.r_[True, s1v[1:] != s1v[:-1]])
+    bounds = list(starts[::CHUNK_S1]) + [len(pairs)]
+    writer, n_rows, n_cols = None, 0, 0
+    for a, b in zip(bounds[:-1], bounds[1:]):
+        part = pairs.iloc[a:b].reset_index(drop=True)
+        F = compute_features(s1_tbl, s23_tbl, part["s1_idx"].values, part["c_idx"].values)
+        part = add_group_features(pd.concat([part, pd.DataFrame(F, columns=FEATURE_NAMES, copy=False)], axis=1))
+        del F
+        for c in part.columns:
+            if part[c].dtype == bool:
+                part[c] = part[c].astype(np.int8)
+        tbl = pa.Table.from_pandas(part, preserve_index=False)
+        writer = writer or pq.ParquetWriter(out, tbl.schema)
+        writer.write_table(tbl, row_group_size=max(1, tbl.num_rows))
+        n_rows, n_cols = n_rows + tbl.num_rows, tbl.num_columns
+        del part, tbl
+    writer.close()
     del s1_tbl, s23_tbl
-    feat = pd.DataFrame(F, columns=FEATURE_NAMES, copy=False)
-    del F
-    pairs = pd.concat([pairs, feat], axis=1)
-    del feat
-    pairs = add_group_features(pairs)
-    for c in pairs.columns:
-        if pairs[c].dtype == bool:
-            pairs[c] = pairs[c].astype(np.int8)
     log(f"features {len(FEATURE_NAMES)} + group features in {time.time() - t:.0f}s, peak RSS {rss():.1f} GB")
-    pq.write_table(pa.Table.from_pandas(pairs, preserve_index=False), out)
     cache.write_meta(out, n_s1=int(len(sel)), seed=seed)
     nt = np.bincount(np.searchsorted(sel, ti), minlength=len(sel))
     pd.DataFrame({"s1_idx": sel_l, "n_truth": nt.astype(np.int16)}).to_parquet(
         f"{WORK_DIR}/train_pairs_{tag}_s1.parquet", index=False)
-    log(f"saved {len(pairs)} pairs x {pairs.shape[1]} cols, total {time.time() - t0:.0f}s, peak RSS {rss():.1f} GB")
+    log(f"saved {n_rows} pairs x {n_cols} cols, total {time.time() - t0:.0f}s, peak RSS {rss():.1f} GB")
 
 
 if __name__ == "__main__":

@@ -76,59 +76,72 @@ class Data:
         files = [f for f in sorted(glob.glob(pattern)) if re.search(r"train_pairs_[A-Za-z]+_\d+(_smoke)?\.parquet$", f)]
         self.files = files
         self.feats1 = stage1_features(groups)
-        # 1. light metadata of all pairs
-        ys, s1s, cands, ctrys, locs, tabs, sizes = [], [], [], [], [], [], []
-        off1 = off23 = 0
+        # 1. light metadata of all pairs. Ids are offset per COUNTRY (not per file), so the same S2/S3 record in
+        #    two sample files (seed 0 / seed 1) is the same candidate; the S1 samples of the files are disjoint.
+        ys, s1s, cands, ccodes, locs, tabs, sizes = [], [], [], [], [], [], []
+        countries = sorted({re.search(r"train_pairs_([A-Za-z]+)_", os.path.basename(f)).group(1) for f in files})
         for f in files:
             assert cache.valid(f), f"{f} is stale for code hash {cache.code_hash()}"
             country = re.search(r"train_pairs_([A-Za-z]+)_", os.path.basename(f)).group(1)
+            ci = countries.index(country)
+            off1, off23 = ci * 10_000_000, ci * 100_000_000
             t = pq.read_table(f, columns=["label", "s1_idx", "c_idx"])
             m = t.num_rows
             loc = np.stack([t["s1_idx"].to_numpy(), t["c_idx"].to_numpy()], axis=1).astype(np.int32)
             ys.append(t["label"].to_numpy().astype(np.int8))
             s1s.append(loc[:, 0].astype(np.int64) + off1)
             cands.append(loc[:, 1].astype(np.int64) + off23)
-            ctrys.append(np.full(m, country, dtype=object))
+            ccodes.append(np.full(m, ci, dtype=np.int8))
             locs.append(loc)
             st = pd.read_parquet(f.replace(".parquet", "_s1.parquet"))
             st["s1"] = st["s1_idx"].astype(np.int64) + off1
             st["country"] = country
             tabs.append(st[["s1", "s1_idx", "n_truth", "country"]])
-            off1 = int(max(s1s[-1].max(), st["s1"].max())) + 1
-            off23 = int(cands[-1].max()) + 1
             sizes.append(m)
             log(f"  {os.path.basename(f)}: {m} pairs, {len(st)} sampled S1, {int(ys[-1].sum())} positives")
         y, s1 = np.concatenate(ys), np.concatenate(s1s)
         n = len(y)
         self.s1_tab = pd.concat(tabs, ignore_index=True)
+        assert self.s1_tab["s1"].is_unique, "S1 samples of the files overlap (use build_pairs --exclude-seed)"
         # 2. one fold assignment per S1, on all pairs
         fold = np.empty(n, dtype=np.int8)
         for i, (_, b) in enumerate(GroupKFold(n_splits=N_FOLDS).split(np.zeros(n), groups=s1)):
             fold[b] = i
-        # 3. pruning on all pairs
+        # 3. pruning on all pairs (one binned Dataset, folds via subset: no raw copies)
         keep = np.ones(n, dtype=bool)
         self.prune_fit = None
         if prune:
-            B = pd.concat([pq.read_table(f, columns=pruner.PRUNE_FEATS).to_pandas() for f in files], ignore_index=True)
-            B["s1_idx"] = s1
-            score = None
-            if not prune.startswith("cfg:"):
-                Xp = B[pruner.PRUNE_FEATS].to_numpy(np.float32)
+            if prune.startswith("cfg:"):
+                B = pd.concat([pq.read_table(f, columns=pruner.PRUNE_FEATS).to_pandas() for f in files], ignore_index=True)
+                B["s1_idx"] = s1
+                keep = pruner.keep_mask(B, prune, None)
+                del B
+            else:
+                Xp = np.empty((n, len(pruner.PRUNE_FEATS)), dtype=np.float32)
+                o = 0
+                for f, m in zip(files, sizes):
+                    for j, c in enumerate(pruner.PRUNE_FEATS):
+                        Xp[o:o + m, j] = pq.read_table(f, columns=[c])[c].to_numpy()
+                    o += m
+                dsp = lgb.Dataset(Xp, y, free_raw_data=True).construct()
                 score = np.zeros(n)
                 for i in range(N_FOLDS):
-                    tr, te = fold != i, fold == i
-                    score[te] = pruner.fit(Xp[tr], y[tr]).predict(Xp[te])
+                    tr, te = np.flatnonzero(fold != i), np.flatnonzero(fold == i)
+                    mdl = lgb.train(pruner.PRUNE_PARAMS, dsp.subset(tr), pruner.PRUNE_TREES)
+                    for a in range(0, len(te), 2_000_000):
+                        score[te[a:a + 2_000_000]] = mdl.predict(Xp[te[a:a + 2_000_000]])
+                del dsp
                 if keep_prune_data:
                     self.prune_fit = (Xp, y)
                 del Xp
-            keep = pruner.keep_mask(B, prune, score)
-            del B
+                keep = pruner.keep_mask(pd.DataFrame({"s1_idx": s1}), prune, score)
             log(f"pruning {prune}: kept {int(keep.sum())} of {n} pairs ({keep.sum() / len(self.s1_tab):.2f}/S1), "
                 f"positives kept {y[keep].sum() / y.sum():.4f}")
         kept = np.flatnonzero(keep)
         self.n_all, self.y_all_pos = n, int(y.sum())
         self.y, self.s1, self.fold = y[kept], s1[kept], fold[kept]
-        self.cand, self.ctry = np.concatenate(cands)[kept], np.concatenate(ctrys)[kept]
+        self.cand = np.concatenate(cands)[kept]
+        self.ctry = np.asarray(countries, dtype=object)[np.concatenate(ccodes)[kept]]
         self.local = np.concatenate(locs)[kept]
         # 4. features of the kept rows, column by column
         k1 = len(self.feats1)

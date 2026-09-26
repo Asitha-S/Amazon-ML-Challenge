@@ -33,8 +33,15 @@ def _columns(df, fields):
 
 
 def pairs_files(split, countries):
-    if split == "train":
-        return {c: f"{WORK_DIR}/train_pairs_{c}_0.parquet" for c in countries or ("India", "US")}
+    if split == "train":  # every sample file: train_pairs_<country>_<seed>.parquet
+        import glob
+        import re
+        out = {}
+        for f in sorted(glob.glob(f"{WORK_DIR}/train_pairs_*_*.parquet")):
+            m = re.search(r"train_pairs_([A-Za-z]+)_(\d+)\.parquet$", f)
+            if m and (not countries or m.group(1) in countries):
+                out[f"{m.group(1)}_{m.group(2)}"] = f
+        return out
     return {c: f"{WORK_DIR}/test_cands_{c}.parquet" for c in countries or ("France", "India", "US")}
 
 
@@ -63,7 +70,7 @@ def main():
             continue
         if cache.read_meta(out):
             log(f"[{split} {country}] replacing stale group {group} sidecar (v{cache.read_meta(out).get('version', 1)} -> v{version})")
-        s1, s23 = load_country(split, country, G["fields"])
+        s1, s23 = load_country(split, country.split("_")[0], G["fields"])
         t1, t23 = _columns(s1, G["fields"]), _columns(s23, G["fields"])
         del s1, s23
         ctx = G["prep"](t1, t23, log) if G.get("prep") else None
