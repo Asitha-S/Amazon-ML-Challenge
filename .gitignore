@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.DS_Store
+# Large data/artifacts (exceed GitHub file limits)
+**/dataset/
+**/output/
+**/work/*
+!**/work/*.md
+*.parquet
+*.pkl
+*.tsv
