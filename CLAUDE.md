@@ -1,0 +1,184 @@
+# Amazon ML Challenge 2026: Business Entity Resolution
+
+## Goal and scoring
+For every Source-1 (S1) record, output the matching S2/S3 records. Score is macro-averaged F0.5 per S1
+entity; singletons count (an empty prediction on a singleton scores 1.0). Deliverables: `output/matching_results.tsv`,
+`output/candidate_pairs.tsv` (final candidate set fed to the model), plus a zip with code, README,
+requirements and the filled `Documentation_template.md`. Validate with `utils/validate_submission.py`.
+
+## Rules (disqualification risk)
+- No external data, APIs, geocoding or downloaded datasets. Every table (states, French regions, abbreviations) is hand-written code.
+- Final model: MIT/Apache-2.0 licensed, <= 8B parameters. unidecode (GPL) was replaced by anyascii (ISC).
+- Country is an open set. The test set adds **France** (no training data). Never one-hot or hard-code {US, India}.
+
+## Machine
+Windows 11, Python 3.12, 16 CPUs, 15 GB RAM (often only 2-5 GB free), no GPU. Shell: Git Bash or PowerShell.
+
+## Paths
+- Root: `C:/amazon ml/student_resource`; data in `dataset/{train,test}/*.tsv` (read with `sep="\t"`, `quoting=3`, `keep_default_na=False`)
+- Code: `code/business_entity_resolution/src/`; analysis scripts: `code/business_entity_resolution/analysis/`
+- Cache and logs: `work/`; outputs: `output/`
+
+## Locked EDA facts (train)
+- S1 2.21M, S2 5.03M, S3 5.29M. Test: S1 1.73M (India 810k, US 663k, France 259k), S2+S3 9.97M.
+- Each S2/S3 record matches <= 1 S1 (verified), so enforce one S1 per candidate when decoding.
+- Zero cross-country matches, so blocking runs per country.
+- 5.6% of S1 are singletons; mean 3.46 matches per S1; about 26% of S2/S3 records are unmatched distractors.
+- India S2/S3 names: 23% (S2) / 13% (S3) in native Indic scripts; S1 is always Latin.
+- Noise operators (full table and examples: `work/noise_operators.md`):
+  - Addresses, India: truncated (S2 53%, S3 35%), components reordered (~30%), house number changed (20%),
+    extra number added (15%), "H.no/#/Door No" prefix (11%), state in native script (22%), S3 abbreviates the state (64%).
+  - Addresses, US: street words abbreviated (44%), S2 upper-case (88%), S3 spells out the state (90%). Empty address 4-5% everywhere.
+  - Names: legal suffix dropped (19-25%) or moved (9-14%); core token dropped (9-19%); word appended (9-12%;
+    center/services/service/partners = 71%); honorific added (India only, 8%); domain-style `.com` (4-5%).
+  - Aliases occur in S3 only (3-4%): "<pseudo-word> dba|aka|t/a|d/b/a|trading as|formerly (known as)|fka|née <real name>".
+    The pseudo-words come from a morpheme set (vera, riza, tavo, pyra, halo, belo, lyra, orbi ...). The same generator
+    replaces whole names (1-3%, e.g. "Orbivantage"). Plain "nee" is a surname, not an alias keyword.
+- **Distractor-only vocabulary**: US `midtown`, `northside`, `greater`, `eastgate` (~19k unmatched train records each,
+  never in a match or S1, same rate in test); India: 71 transliterated shop words (medikals, bekari, pharnichar ...).
+  Together about 4.5% of distractors. This is a generator artefact and unknown for France; treat it as a feature, not a rule.
+
+## Pipeline state (src/)
+- `paths.py`: DATA_DIR / WORK_DIR / OUT_DIR (env-overridable).
+- `translit.py`: rule-based Indic->Latin for 9 scripts; strips ZWJ/ZWNJ; Om symbols -> "om"; learned dictionary, then FIXUPS.
+- `normalize.py`: `norm_name_ex` (aliases, ID tags, edge junk, M/s, 0/1/5 lookalikes, l->i via S1 vocabulary,
+  suffix typos at JW>=0.90, honorific keep-rule), `norm_addr(raw, country)` (country-specific abbreviation tables,
+  US/IN states, French regions and departments, house number / aux numbers, directionals), `phon_key`, `phon_key2`.
+- `prep.py`: normalises all records (multiprocessing) -> `work/{train,test}_{s1,s23}.parquet`. It builds the per-split S1 name vocabulary.
+- `learn_translit.py`: learns `work/translit_dict.json` (541 mappings) from train ground truth; excludes the block_eval sample.
+- `blocking.py`: per country, `CONFIG = {rev_full: 3, rev_addr: 1, stname: 1, fwd_full: 30, fwd_addr: 5}`.
+  rev_* = every S2/S3 record queries its top-R S1 over an index of ALL S1 (reverse direction); fwd_* = every S1
+  queries its top-K S2/S3 (the old direction); stname = name TF-IDF top-R within the query's admin area
+  (addr_state, or addr_region for France, which has no states). Also implemented but OFF (failed the marginal rule):
+  rev_name pairs, fwd_name, hnum (hnum_digits + admin area), phcity (phon token + admin area + city-like token),
+  key cap 200. Reverse full/name top-2 always run for the rev1/rev2 features. TF-IDF is pyarrow/numpy
+  (identical to the sklearn vectorizer, checked by `bench_blocking.py --check`; 37 s for all of India vs ~4 min).
+  `load_country()` reads row group by row group (a filtered read_parquet peaks at 3x RAM). Output columns as before:
+  hit_full/name/addr (found by that vectorizer, either direction) + hit_<blocker>, sc_*, rk_*, rev1_*/rev2_*.
+- `block_eval.py <country> <n> [seed]`: honest evaluation (see recall tables below). Saves the pooled pairs of all
+  blockers at generous cut-offs to `work/block_pool_<country>_<n>[_s<seed>].parquet`.
+- `block_select.py India,US 20000 [budget | --search | cfg]`: greedy cut-off frontier, exhaustive search, and the
+  marginal table (backward elimination) of a configuration, from the saved pools, no re-blocking.
+- `block_sanity.py <split> <country> [n]`: label-free candidate statistics with CONFIG on n sampled S1 (exact lists).
+- `bench_blocking.py`: time split of the old blocker / `--check` new TF-IDF vs sklearn.
+- `bench_features.py [country] [n_pairs]`: new vs old features, equality per column + pairs/s.
+- `metric.py`: exact macro-F0.5 and the expected-F0.5 set decoder (verified against Monte Carlo).
+- `features.py`: vectorised (rapidfuzz cpdist workers=-1 for string scores; numpy token-set keys; 100k-pair chunks,
+  4 threads, no processes). Same FEATURE_NAMES/order; equal to the old per-pair version with max diff 0.0 on 1M real
+  pairs (India and US). 160-175k pairs/s vs 79k for the old 15-process version.
+- `features.py` st_a/st_b/st_eq/st_conf compare the admin area (addr_state, or addr_region when empty; FIELDS now
+  includes addr_region). India/US values unchanged; test France obvious matches (sc_full >= 0.9) st_eq 0.665, st_conf 0.001.
+- `build_pairs.py <country> <n> [seed] [--smoke]`: CONFIG blocking (reverse over all S2/S3, forward for sampled S1),
+  two-phase loading, vectorised labels, pair + group features; writes `work/train_pairs_<country>_<seed>.parquet`
+  and `..._s1.parquet` (every sampled S1 with n_truth). 100k S1: India 3.98M pairs, recall 0.9756, 9.5 min,
+  peak 4.9 GB; US 4.07M pairs, recall 0.9830, 24 min, peak 6.7 GB.
+- `model.py`: BLOCK_FEATS without hit_name; STAGE2_EXTRA without p1_cmax/p1_cgap (cross-S1: train samples miss most
+  competing S1, and predict chunks would need a second pass; rev1_*/revgap_* cover it). `decode` = one S1 per
+  candidate (highest p) first, then expected-F0.5 per S1 on candidates with p >= 1e-3.
+- `train.py <glob> --final`: F-ordered float32 matrix, LightGBM Dataset.subset folds, lr 0.1 + early stopping (50),
+  inner 3-fold GroupKFold by S1, isotonic on OOF p2, eval over ALL sampled S1 (`metric.macro_f05_counts`).
+  CV / leave-country-out not implemented yet. 22 min on 8.05M pairs.
+- `predict.py [--chunk 50000]`: blocking once per country, then features + group features + stage 1/2 + calibration per
+  S1 chunk (only s1_idx, c_idx, p kept, `work/test_scored_<country>.parquet`), then one-S1-per-candidate + decoder
+  after all chunks. 100k-S1 chunks add ~3 GB on top of the country's base (India base ~3.3 GB), so use 50k.
+  Scoring ~74k pairs/s (features + both models).
+
+### Model v1 (first submission): trained on 100k S1 per country (India + US), 57 pair features + blocking + group features
+| inner-OOF (isotonic on OOF, optimistic) | macro-F0.5 | predicted/S1 (true 3.46) | empty (singletons) | pair P | pair R |
+|---|---|---|---|---|---|
+| stage 1 uncalibrated, India / US / all | 0.9690 / 0.9788 / 0.9739 | 3.25 / 3.30 | 5.52% / 5.62% (5.52 / 5.64) | 0.991 / 0.995 | 0.931 / 0.949 |
+| **final (stage 2)**, India / US / all | **0.9709 / 0.9794 / 0.9752** | 3.26 / 3.31 | 5.83% / 5.81% (5.52 / 5.64) | 0.992 / 0.994 | 0.934 / 0.951 |
+**Submission v1 (2026-09-26)**: `predict.py --chunk 50000`, 54 min total, peak RSS 6.5 GB (India blocking union phase
+6.3, India chunks 6.5; over the ~6 GB target -> use 25-40k chunks or free blocking memory earlier next time).
+validate_submission.py PASS with and without --check-ids; 3 S1 without candidates.
+| test | S1 | cands/S1 | predicted/S1 | empty predictions | time |
+|---|---|---|---|---|---|
+| France | 259,452 | 45.5 | 3.20 | 5.69% | 4 min |
+| India | 809,986 | 42.8 | 3.28 | 5.78% | 29 min |
+| US | 663,106 | 42.4 | 3.35 | 5.73% | 20.5 min |
+Stage-2 gain: p1 94%, p1_rank 1.9%, p1_gap 1.7%, revgap_full 0.9%. Recall gap: blocking 0.976 / 0.983 vs pair recall
+0.934 / 0.951 -- the decoder is precision-first (F0.5); most lost F comes from recall.
+- `tests/test_normalize.py`: plain asserts, `python tests/test_normalize.py`. 186 checks pass. KNOWN_FAILURES (tracked, not failing):
+  `best ventures ~ besht bhenychars` (phon_key2) and `tech consulting ~ tek kansalting` (covered by phon_key key1 in blocking).
+- `analysis/eda_noise_operators.py`: writes `work/noise_operators.md` and `work/unresolved_translit_review.tsv`.
+
+Parquet columns: entity_id, business_name, business_address, country, [src 2|3 in s23], name_full, name_core,
+name_sq, name_sfx, name_sq_full, name_alias_flag, name_had_domain, name_ph2, addr_full, addr_nums, addr_aux_nums,
+addr_hnum, addr_hnum_digits, addr_state, addr_region, addr_street. Prep takes about 6 min per split.
+
+Blocking texts: full = name_core + name_sq + ~phon_key + ~~phon_key2 + addr_full; name = the same name parts plus
+name_sq_full, without the address; addr = addr_full.
+
+## Blocking recall, honest evaluation (block_eval.py, 20k S1 per country)
+Index = ALL S1 of the country. Queries = every S2/S3 linked to the 20k sampled S1 + every other S2/S3 with
+p = 20k / N_S1. Cands/S1 = full-run estimate per sampled S1 (weight 1 for linked or forward-found candidates, 1/p
+otherwise; agrees with a Horvitz-Thompson estimate over all S1 within 1%). India 69,417 / US 69,325 true links.
+
+| blocker set (seed 0) | India recall | India cands | US recall | US cands |
+|---|---|---|---|---|
+| forward (old: full30 + name10 + addr10) | 0.9662 | 39.6 | 0.9671 | 39.7 |
+| reverse-only (full + name + addr, R=5) | 0.9633 | 53.4 | 0.9827 | 55.5 |
+| reverse + hnum / + phcity / + stname | 0.9649 / 0.9656 / 0.9725 | 64.9 / 62.5 / 66.9 | 0.9837 / 0.9833 / 0.9834 | 82.8 / 61.6 / 71.2 |
+| reverse + all three new | 0.9748 | 87.4 | 0.9847 | 104.5 |
+| **CONFIG** (rev_full3, rev_addr1, stname1, fwd_full30, fwd_addr5) | **0.9760** | **39.9** | **0.9838** | **40.7** |
+| CONFIG on an independent seed-1 sample | 0.9764 | 40.6 | 0.9828 | 40.3 |
+
+CONFIG marginal (seed 0; links only it finds / cands only it adds, India; US; mean recall per 5 cands):
+rev_full3 0.75%/5.9, 1.13%/6.1, 0.77% | rev_addr1 0.07%/0.9, 0.17%/1.1, 0.59% | stname1 0.17%/1.4, 0.02%/1.1, 0.36% |
+fwd_full30 1.98%/21.8, 0.84%/22.0, 0.32% | fwd_addr5 0.08%/1.1, 0.15%/1.7, 0.40%. All >= 0.3% (seed 1: fwd_full 0.306%).
+Dropped at < 0.3% per 5 cands: hnum (0.04%, 12-28 cands/S1), phcity (0.05%), rev_name pairs (0.02%), fwd_name.
+The greedy frontier (block_select) shows India needs forward blocking (reverse-only tops out at 0.969 at 50 cands)
+while US is best served by reverse. 1.4% (India) / 0.9% (US) of true links are found by no blocker even at generous
+cut-offs (empty or truncated address + common or typo'd name; pseudo-word names with short addresses).
+
+Test (label-free, block_sanity.py, CONFIG, 20k S1): cands/S1 mean India 42.3, US 42.1, France 45.7; 0.00% of S1
+with zero candidates; median 33 / 34 / 35, p99 204 / 170 / 235, max 3960 / 2017 / 1223 (generic-name S1 that many
+S2/S3 records pick in their top-3). France top-3 candidates look right (abbreviations, departments, legal forms).
+
+## India blocking recall history, old forward blocker (20k S1 sample, 69,417 true links)
+| version | change | union | full | name | addr | cands/S1 |
+|---|---|---|---|---|---|---|
+| v1 | phon_key added | 0.9238 | 0.8937 | 0.4535 | 0.7572 | 38.9 |
+| v2 | address fixes, French regions, learned dictionary, phon_key2 | 0.9579 | 0.9344 | 0.4668 | 0.7852 | 39.6 |
+| v3 | ZWJ, pra/li, country-aware abbreviations, suffix typos, dictionary strong rule | 0.9639 | 0.9423 | 0.4745 | 0.7853 | 39.7 |
+| v4 | aliases, ID tags, lookalikes, honorifics, Om, name_sq_full in name+full | 0.9588 | 0.9297 | 0.5342 | 0.7853 | 38.2 |
+| v4A | as v4, name_sq_full in the name text only (current) | **0.9663** | 0.9454 | 0.5342 | 0.7853 | 39.6 |
+
+v4A union recall@rk_full <= 5/10/20/30: 0.824 / 0.904 / 0.934 / 0.945. (The old "2-2.5 h full-India" estimate
+scaled fixed costs linearly; measured: sklearn fit+transform 3.2 min, top-k 13 min for all 883k S1.)
+
+## Full test run estimate (measured rates on test sizes, CONFIG)
+Blocking India 18.5 min (forward 10.8, reverse 5.0), US 13.1, France 1.9; features 74M pairs at ~160k pairs/s
+= 11 min. Blocking + features ~45-50 min. Blocking peak RSS measured 5.1 GB (India test, TF-IDF phase; train US
+6.2 GB); the full-country union phase adds ~1.7 GB of pair columns, est. ~5.5 GB. Features need per-S1 chunks
+(see predict.py above).
+
+v4 misses (first 15): truncated address 5, empty address 4, transliteration 2 (jai/jay, ಒನ್ -> "on"),
+pseudo-word name 1, other 3 (corrupted name, "FLATNO##1" tokenization, trailing "- 1144736936" on a non-domain name).
+In 6 of 15 the name cores are identical: ranking failures for common names with truncated or empty addresses.
+
+## Working rules
+- Never replace a failing real-data test example with an invented one. Fix the code or add it to KNOWN_FAILURES and say so.
+- Before adopting any normalization rule, measure the before/after change on clean S1 names (how many cores change,
+  and the top rewritten tokens). Rules that rewrite real words get narrowed (see SUFFIX_TYPO_JW, _fix_l_i).
+- Use the Edit tool, not heredocs or `python -c` strings, for code containing backslashes or non-ASCII.
+  Heredocs have silently turned `\b` into backspace bytes; check with `grep -c $'\x08'`.
+- Run anything that may take longer than 9 minutes in the background with a log in `work/`, and poll the log.
+- One heavy process at a time when free RAM is under 4 GB. Load only the parquet columns you need, by country.
+- Blocking changes are judged by `block_eval.py India 20000` AND `US 20000` (seed 0), cut-offs by `block_select.py`,
+  confirmed on seed 1. One configuration for all countries (country is an open set). A blocker must add >= 0.3%
+  recall per 5 cands/S1 (mean over India and US); target >= 0.975 recall at <= 50 cands/S1 in both.
+- numpy 2.5's plain `np.unique` is hash-based and ~40x slower than sort+dedupe on int64 keys: use `blocking.uniq`.
+- Load parquets with `blocking.load_country(split, country, cols)`, not `read_parquet(filters=...)`.
+
+## Backlog (not started)
+- Second submission (requested): new features (address containment both ways, hnum_digits equal/contains/1-edit,
+  max(phon_key, phon_key2) similarity, distractor_token flag from unlabeled per-split/country token counts,
+  pseudo_word_name flag, name_alias_flag / name_had_domain per side; a_has_* and src already exist), hit_rev_* /
+  hit_fwd_* / hit_stname in BLOCK_FEATS, candidate cap 200 per S1 (by max sc; report recall lost on the pools
+  first), GroupKFold CV + leave-country-out (US -> India and reverse) in train.py, top-20 importance. Never use country.
+- Consider a per-S1 candidate cap (p99 ~200, max ~4000) if model memory or time needs it.
+- Strip trailing "- <10 digits>" on non-domain names ("Smt Zanskar Clinic Company - 1144736936").
+- Add FIXUPS "on" -> "one" for ಒನ್ (only when followed by a word; "on" also means Om in other scripts).
+- Tokenize "FLATNO##1GULAB..." the same as "Flatno1Gulab..." in addresses.
+- Modelling: build_pairs -> train (leave-country-out) -> predict; use alias/domain flags and distractor vocabulary as features.
