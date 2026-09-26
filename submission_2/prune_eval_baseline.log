@@ -1,0 +1,83 @@
+8049375 pairs, 200000 sampled S1, baseline OOF baseline (1s)
+  baseline  CONFIG (all candidates)            cands India  39.8 US  40.7 p99   168 | F0.5 India 0.9711 US 0.9795 ALL 0.9753 | recall 0.9793 (24s)
+rank recovery check: forward-full pairs with rk_full > 30: 0, forward-addr pairs with rk_addr > 5: 0, reverse-full rank distribution [935282, 939538, 924334]
+option A @ 10: rev_full=1, rev_addr=1, stname=1, fwd_full=5, fwd_addr=3 (pools: mean recall 0.9629, max cands 9.9)
+  A         <=10: rfull=1, raddr=1, stname=1, ffull=5, faddr=3 cands India  11.2 US  11.3 p99    48 | F0.5 India 0.9683 US 0.9783 ALL 0.9733 | recall 0.9663 (22s)
+option A @ 15: rev_full=1, rev_addr=1, stname=1, fwd_full=10, fwd_addr=3 (pools: mean recall 0.9692, max cands 14.3)
+  A         <=15: rfull=1, raddr=1, stname=1, ffull=10, faddr=3 cands India  15.3 US  15.6 p99    51 | F0.5 India 0.9691 US 0.9784 ALL 0.9737 | recall 0.9708 (23s)
+option A @ 20: rev_full=2, rev_addr=1, stname=1, fwd_full=10, fwd_addr=5 (pools: mean recall 0.9732, max cands 19.2)
+  A         <=20: rfull=2, raddr=1, stname=1, ffull=10, faddr=5 cands India  19.3 US  19.9 p99   106 | F0.5 India 0.9699 US 0.9791 ALL 0.9745 | recall 0.9742 (23s)
+option A @ 25: rev_full=2, rev_addr=1, stname=1, fwd_full=15, fwd_addr=5 (pools: mean recall 0.9757, max cands 23.6)
+  A         <=25: rfull=2, raddr=1, stname=1, ffull=15, faddr=5 cands India  23.3 US  24.1 p99   108 | F0.5 India 0.9702 US 0.9791 ALL 0.9747 | recall 0.9757 (23s)
+pruner gain (last fold): revgap_full 75%, sc_addr 8%, sc_name 5%, rk_full 3%, rev1_full 2%, rk_addr 1%, sc_full 1%, rev1_name 1%
+pruner OOF trained in 42s
+pruner OOF recall@K India: @1 0.2666, @2 0.5066, @3 0.6966, @5 0.9017, @8 0.9649, @10 0.9696, @15 0.9733, @20 0.9746 (all candidates 0.9756)
+pruner OOF recall@K US: @1 0.2691, @2 0.5132, @3 0.7072, @5 0.9151, @8 0.9771, @10 0.9806, @15 0.9822, @20 0.9826 (all candidates 0.9830)
+  B top-K   K=3                                cands India   3.0 US   3.0 p99     3 | F0.5 India 0.9170 US 0.9262 ALL 0.9216 | recall 0.7019 (14s)
+  B top-K   K=5                                cands India   5.0 US   5.0 p99     5 | F0.5 India 0.9620 US 0.9715 ALL 0.9667 | recall 0.9084 (19s)
+  B top-K   K=8                                cands India   8.0 US   8.0 p99     8 | F0.5 India 0.9700 US 0.9791 ALL 0.9746 | recall 0.9710 (22s)
+  B top-K   K=10                               cands India  10.0 US  10.0 p99    10 | F0.5 India 0.9704 US 0.9793 ALL 0.9749 | recall 0.9751 (23s)
+  B top-K   K=15                               cands India  15.0 US  15.0 p99    15 | F0.5 India 0.9708 US 0.9794 ALL 0.9751 | recall 0.9777 (24s)
+  B thresh  score>=0.001, min 1, max 8         cands India   7.7 US   7.6 p99     8 | F0.5 India 0.9700 US 0.9791 ALL 0.9746 | recall 0.9709 (22s)
+  B thresh  score>=0.003, min 1, max 8         cands India   7.0 US   6.9 p99     8 | F0.5 India 0.9700 US 0.9791 ALL 0.9745 | recall 0.9705 (20s)
+  B thresh  score>=0.01, min 1, max 8          cands India   6.0 US   6.0 p99     8 | F0.5 India 0.9695 US 0.9790 ALL 0.9743 | recall 0.9686 (19s)
+  B thresh  score>=0.03, min 1, max 8          cands India   4.9 US   5.1 p99     8 | F0.5 India 0.9683 US 0.9786 ALL 0.9735 | recall 0.9626 (19s)
+  B thresh  score>=0.05, min 1, max 8          cands India   4.6 US   4.8 p99     8 | F0.5 India 0.9675 US 0.9782 ALL 0.9728 | recall 0.9591 (18s)
+  B thresh  score>=0.1, min 1, max 8           cands India   4.4 US   4.6 p99     8 | F0.5 India 0.9661 US 0.9772 ALL 0.9716 | recall 0.9530 (18s)
+  B thresh  score>=0.2, min 1, max 8           cands India   4.1 US   4.3 p99     8 | F0.5 India 0.9632 US 0.9738 ALL 0.9685 | recall 0.9409 (18s)
+  B thresh  score>=0.3, min 1, max 8           cands India   3.8 US   3.9 p99     8 | F0.5 India 0.9573 US 0.9659 ALL 0.9616 | recall 0.9179 (16s)
+  B thresh  score>=0.001, min 1, max 10        cands India   9.1 US   8.9 p99    10 | F0.5 India 0.9704 US 0.9793 ALL 0.9749 | recall 0.9750 (21s)
+  B thresh  score>=0.003, min 1, max 10        cands India   7.9 US   7.8 p99    10 | F0.5 India 0.9703 US 0.9793 ALL 0.9748 | recall 0.9744 (21s)
+  B thresh  score>=0.01, min 1, max 10         cands India   6.4 US   6.4 p99    10 | F0.5 India 0.9698 US 0.9792 ALL 0.9745 | recall 0.9715 (20s)
+  B thresh  score>=0.03, min 1, max 10         cands India   5.0 US   5.2 p99    10 | F0.5 India 0.9685 US 0.9787 ALL 0.9736 | recall 0.9644 (19s)
+  B thresh  score>=0.05, min 1, max 10         cands India   4.7 US   4.9 p99     9 | F0.5 India 0.9676 US 0.9784 ALL 0.9730 | recall 0.9608 (18s)
+  B thresh  score>=0.1, min 1, max 10          cands India   4.4 US   4.6 p99     9 | F0.5 India 0.9662 US 0.9773 ALL 0.9717 | recall 0.9544 (18s)
+  B thresh  score>=0.2, min 1, max 10          cands India   4.1 US   4.3 p99     8 | F0.5 India 0.9633 US 0.9739 ALL 0.9686 | recall 0.9420 (17s)
+  B thresh  score>=0.3, min 1, max 10          cands India   3.8 US   3.9 p99     8 | F0.5 India 0.9573 US 0.9660 ALL 0.9617 | recall 0.9187 (16s)
+  B thresh  score>=0.001, min 1, max 15        cands India  11.5 US  11.1 p99    15 | F0.5 India 0.9708 US 0.9794 ALL 0.9751 | recall 0.9774 (21s)
+  B thresh  score>=0.003, min 1, max 15        cands India   9.1 US   8.8 p99    15 | F0.5 India 0.9706 US 0.9794 ALL 0.9750 | recall 0.9763 (20s)
+  B thresh  score>=0.01, min 1, max 15         cands India   6.6 US   6.5 p99    14 | F0.5 India 0.9699 US 0.9793 ALL 0.9746 | recall 0.9722 (20s)
+  B thresh  score>=0.03, min 1, max 15         cands India   5.0 US   5.2 p99    10 | F0.5 India 0.9685 US 0.9787 ALL 0.9736 | recall 0.9646 (19s)
+  B thresh  score>=0.05, min 1, max 15         cands India   4.7 US   4.9 p99     9 | F0.5 India 0.9676 US 0.9784 ALL 0.9730 | recall 0.9608 (19s)
+  B thresh  score>=0.1, min 1, max 15          cands India   4.4 US   4.6 p99     9 | F0.5 India 0.9662 US 0.9773 ALL 0.9718 | recall 0.9544 (17s)
+  B thresh  score>=0.2, min 1, max 15          cands India   4.1 US   4.3 p99     8 | F0.5 India 0.9633 US 0.9739 ALL 0.9686 | recall 0.9420 (17s)
+  B thresh  score>=0.3, min 1, max 15          cands India   3.8 US   3.9 p99     8 | F0.5 India 0.9574 US 0.9660 ALL 0.9617 | recall 0.9188 (16s)
+
+| option | setting | cands/S1 India | cands/S1 US | p99 | F0.5 India | F0.5 US | F0.5 all | delta all | recall | pred/S1 | empty |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| baseline | CONFIG (all candidates) | 39.8 | 40.7 | 168 | 0.9711 | 0.9795 | 0.9753 | +0.0000 | 0.9793 | 3.28 | 5.80% |
+| A | <=10: rfull=1, raddr=1, stname=1, ffull=5, faddr=3 | 11.2 | 11.3 | 48 | 0.9683 | 0.9783 | 0.9733 | -0.0020 | 0.9663 | 3.26 | 5.87% |
+| A | <=15: rfull=1, raddr=1, stname=1, ffull=10, faddr=3 | 15.3 | 15.6 | 51 | 0.9691 | 0.9784 | 0.9737 | -0.0015 | 0.9708 | 3.26 | 5.85% |
+| A | <=20: rfull=2, raddr=1, stname=1, ffull=10, faddr=5 | 19.3 | 19.9 | 106 | 0.9699 | 0.9791 | 0.9745 | -0.0008 | 0.9742 | 3.27 | 5.83% |
+| A | <=25: rfull=2, raddr=1, stname=1, ffull=15, faddr=5 | 23.3 | 24.1 | 108 | 0.9702 | 0.9791 | 0.9747 | -0.0006 | 0.9757 | 3.27 | 5.83% |
+| B top-K | K=3 | 3.0 | 3.0 | 3 | 0.9170 | 0.9262 | 0.9216 | -0.0536 | 0.7019 | 2.41 | 5.91% |
+| B top-K | K=5 | 5.0 | 5.0 | 5 | 0.9620 | 0.9715 | 0.9667 | -0.0085 | 0.9084 | 3.09 | 5.85% |
+| B top-K | K=8 | 8.0 | 8.0 | 8 | 0.9700 | 0.9791 | 0.9746 | -0.0007 | 0.9710 | 3.27 | 5.83% |
+| B top-K | K=10 | 10.0 | 10.0 | 10 | 0.9704 | 0.9793 | 0.9749 | -0.0004 | 0.9751 | 3.28 | 5.82% |
+| B top-K | K=15 | 15.0 | 15.0 | 15 | 0.9708 | 0.9794 | 0.9751 | -0.0001 | 0.9777 | 3.28 | 5.81% |
+| B thresh | score>=0.001, min 1, max 8 | 7.7 | 7.6 | 8 | 0.9700 | 0.9791 | 0.9746 | -0.0007 | 0.9709 | 3.27 | 5.83% |
+| B thresh | score>=0.003, min 1, max 8 | 7.0 | 6.9 | 8 | 0.9700 | 0.9791 | 0.9745 | -0.0007 | 0.9705 | 3.27 | 5.83% |
+| B thresh | score>=0.01, min 1, max 8 | 6.0 | 6.0 | 8 | 0.9695 | 0.9790 | 0.9743 | -0.0010 | 0.9686 | 3.27 | 5.84% |
+| B thresh | score>=0.03, min 1, max 8 **<- smallest within 0.002** | 4.9 | 5.1 | 8 | 0.9683 | 0.9786 | 0.9735 | -0.0018 | 0.9626 | 3.26 | 5.88% |
+| B thresh | score>=0.05, min 1, max 8 | 4.6 | 4.8 | 8 | 0.9675 | 0.9782 | 0.9728 | -0.0024 | 0.9591 | 3.25 | 5.92% |
+| B thresh | score>=0.1, min 1, max 8 | 4.4 | 4.6 | 8 | 0.9661 | 0.9772 | 0.9716 | -0.0036 | 0.9530 | 3.24 | 5.96% |
+| B thresh | score>=0.2, min 1, max 8 | 4.1 | 4.3 | 8 | 0.9632 | 0.9738 | 0.9685 | -0.0068 | 0.9409 | 3.20 | 6.07% |
+| B thresh | score>=0.3, min 1, max 8 | 3.8 | 3.9 | 8 | 0.9573 | 0.9659 | 0.9616 | -0.0137 | 0.9179 | 3.14 | 6.25% |
+| B thresh | score>=0.001, min 1, max 10 | 9.1 | 8.9 | 10 | 0.9704 | 0.9793 | 0.9749 | -0.0004 | 0.9750 | 3.28 | 5.82% |
+| B thresh | score>=0.003, min 1, max 10 | 7.9 | 7.8 | 10 | 0.9703 | 0.9793 | 0.9748 | -0.0004 | 0.9744 | 3.27 | 5.82% |
+| B thresh | score>=0.01, min 1, max 10 | 6.4 | 6.4 | 10 | 0.9698 | 0.9792 | 0.9745 | -0.0008 | 0.9715 | 3.27 | 5.84% |
+| B thresh | score>=0.03, min 1, max 10 | 5.0 | 5.2 | 10 | 0.9685 | 0.9787 | 0.9736 | -0.0017 | 0.9644 | 3.26 | 5.88% |
+| B thresh | score>=0.05, min 1, max 10 | 4.7 | 4.9 | 9 | 0.9676 | 0.9784 | 0.9730 | -0.0023 | 0.9608 | 3.25 | 5.91% |
+| B thresh | score>=0.1, min 1, max 10 | 4.4 | 4.6 | 9 | 0.9662 | 0.9773 | 0.9717 | -0.0035 | 0.9544 | 3.24 | 5.96% |
+| B thresh | score>=0.2, min 1, max 10 | 4.1 | 4.3 | 8 | 0.9633 | 0.9739 | 0.9686 | -0.0067 | 0.9420 | 3.21 | 6.07% |
+| B thresh | score>=0.3, min 1, max 10 | 3.8 | 3.9 | 8 | 0.9573 | 0.9660 | 0.9617 | -0.0136 | 0.9187 | 3.14 | 6.25% |
+| B thresh | score>=0.001, min 1, max 15 | 11.5 | 11.1 | 15 | 0.9708 | 0.9794 | 0.9751 | -0.0002 | 0.9774 | 3.28 | 5.81% |
+| B thresh | score>=0.003, min 1, max 15 | 9.1 | 8.8 | 15 | 0.9706 | 0.9794 | 0.9750 | -0.0003 | 0.9763 | 3.28 | 5.82% |
+| B thresh | score>=0.01, min 1, max 15 | 6.6 | 6.5 | 14 | 0.9699 | 0.9793 | 0.9746 | -0.0007 | 0.9722 | 3.27 | 5.84% |
+| B thresh | score>=0.03, min 1, max 15 | 5.0 | 5.2 | 10 | 0.9685 | 0.9787 | 0.9736 | -0.0017 | 0.9646 | 3.26 | 5.88% |
+| B thresh | score>=0.05, min 1, max 15 | 4.7 | 4.9 | 9 | 0.9676 | 0.9784 | 0.9730 | -0.0023 | 0.9608 | 3.25 | 5.91% |
+| B thresh | score>=0.1, min 1, max 15 | 4.4 | 4.6 | 9 | 0.9662 | 0.9773 | 0.9718 | -0.0035 | 0.9544 | 3.24 | 5.96% |
+| B thresh | score>=0.2, min 1, max 15 | 4.1 | 4.3 | 8 | 0.9633 | 0.9739 | 0.9686 | -0.0067 | 0.9420 | 3.21 | 6.07% |
+| B thresh | score>=0.3, min 1, max 15 | 3.8 | 3.9 | 8 | 0.9574 | 0.9660 | 0.9617 | -0.0136 | 0.9188 | 3.14 | 6.25% |
+ADOPTED: {'setting': 'th:0.03:8', 'option': 'B thresh', 'label': 'score>=0.03, min 1, max 8', 'baseline_f': 0.9752696279934555, 'f': 0.9734533889080954, 'delta': -0.0018162390853601051, 'cands_india': np.float64(4.91155), 'cands_us': np.float64(5.10673), 'p99': 8.0, 'oof': 'baseline'}
+total 725s

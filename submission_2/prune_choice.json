@@ -1,0 +1,12 @@
+{
+ "setting": "th:0.03:8",
+ "option": "B thresh",
+ "label": "score>=0.03, min 1, max 8",
+ "baseline_f": 0.9752696279934555,
+ "f": 0.9734533889080954,
+ "delta": -0.0018162390853601051,
+ "cands_india": 4.91155,
+ "cands_us": 5.10673,
+ "p99": 8.0,
+ "oof": "baseline"
+}

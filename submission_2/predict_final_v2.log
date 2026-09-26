@@ -1,0 +1,16 @@
+[France] cached candidates C:\amazon ml\student_resource\work/test_cands_France.parquet (hash 7bd1747e7667032e)
+[France] cached base features C:\amazon ml\student_resource\work/test_feats_France.parquet
+[France] kept 1515032 of 11798175 pairs (5.84/S1, prune=th:0.03:8); 2.94 matches/S1, empty 6.77%; 75s, peak 2.7 GB
+[India] cached candidates C:\amazon ml\student_resource\work/test_cands_India.parquet (hash 7bd1747e7667032e)
+[India] cached base features C:\amazon ml\student_resource\work/test_feats_India.parquet
+[India] kept 4660807 of 34632924 pairs (5.75/S1, prune=th:0.03:8); 3.25 matches/S1, empty 6.04%; 199s, peak 3.5 GB
+[US] cached candidates C:\amazon ml\student_resource\work/test_cands_US.parquet (hash 7bd1747e7667032e)
+[US] cached base features C:\amazon ml\student_resource\work/test_feats_US.parquet
+[US] kept 3922695 of 28102985 pairs (5.92/S1, prune=th:0.03:8); 3.33 matches/S1, empty 5.81%; 187s, peak 3.5 GB
+wrote C:\amazon ml\student_resource\output/candidate_pairs.tsv and matching_results.tsv
+wrote C:\amazon ml\student_resource\work/matching_results_mr002.tsv (miss_rate 0.02)
+country   n_s1  block_cands_per_s1  cands_per_s1  cands_p99  zero_cand_s1  matches_per_s1  empty_pct  score_seconds    seconds  peak_rss_gb  matches_per_s1_mr0.02  empty_pct_mr0.02
+ France 259452           45.473440      5.839354        8.0             2        2.944067   6.769653      73.836028  74.929866     2.658451               2.944525          6.771580
+  India 809986           42.757435      5.754182        8.0             1        3.252248   6.035783     196.511137 199.154741     3.503268               3.252572          6.035907
+     US 663106           42.380834      5.915638        8.0             0        3.328127   5.812495     184.312564 186.524487     3.503268               3.328429          5.812645
+total 652s, peak RSS 3.5 GB

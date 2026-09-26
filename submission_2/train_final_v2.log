@@ -1,0 +1,21 @@
+  train_pairs_India_0.parquet: 3978137 pairs, 100000 sampled S1, 338009 positives
+  train_pairs_US_0.parquet: 4071238 pairs, 100000 sampled S1, 340080 positives
+pruning th:0.03:8: kept 1001828 of 8049375 pairs (5.01/S1), positives kept 0.9829
+    [mem] after loading: RSS 2.2 GB, peak 4.9 GB
+pairs 1001828, positives 666504, sampled S1 200000, stage-1 features 108, groups ['C', 'B'], prune th:0.03:8, sib True (51s)
+    [mem] cv before stage-1 Dataset: RSS 2.2 GB, peak 4.9 GB
+    [mem] cv after stage-1 Dataset: RSS 2.3 GB, peak 4.9 GB
+    [mem] cv after fold-0 training: RSS 2.3 GB, peak 4.9 GB
+  cv stage-1 fold 0: 750828 train rows (40s, peak RSS 4.9 GB)
+  cv stage-1 fold 1: 751686 train rows (39s, peak RSS 4.9 GB)
+  cv stage-1 fold 2: 751174 train rows (39s, peak RSS 4.9 GB)
+  cv stage-1 fold 3: 751796 train rows (39s, peak RSS 4.9 GB)
+  [CV final] India : macro-F0.5 0.9751 | predicted/S1 3.26 vs true 3.46 | empty 5.94% vs singletons 5.52% | pair P 0.9960 R 0.9383
+  [CV final] US    : macro-F0.5 0.9824 | predicted/S1 3.31 vs true 3.46 | empty 5.84% vs singletons 5.64% | pair P 0.9967 R 0.9535
+  [CV final] ALL   : macro-F0.5 0.9788 | predicted/S1 3.29 vs true 3.46 | empty 5.89% vs singletons 5.58% | pair P 0.9963 R 0.9459
+  [CV final, miss_rate 0.02] India : macro-F0.5 0.9751 | predicted/S1 3.26 vs true 3.46 | empty 5.94% vs singletons 5.52% | pair P 0.9960 R 0.9384
+  [CV final, miss_rate 0.02] US    : macro-F0.5 0.9824 | predicted/S1 3.31 vs true 3.46 | empty 5.84% vs singletons 5.64% | pair P 0.9966 R 0.9536
+  [CV final, miss_rate 0.02] ALL   : macro-F0.5 0.9788 | predicted/S1 3.29 vs true 3.46 | empty 5.89% vs singletons 5.58% | pair P 0.9963 R 0.9460
+top 20 features (stage-2 gain): p1 69.5%, p1_gap 22.4%, p1_n05 1.7%, p1_n09 1.3%, p1_max 1.1%, sib_hn 1.0%, b_in_a 0.2%, hn_ratio 0.2%, sib_addr_max 0.1%, p1_sum 0.1%, n_prefix 0.1%, sib_src_diff 0.1%, hd_eq 0.1%, ad_num_b 0.1%, p1_rank 0.1%, rev2_full 0.1%, rev2_name 0.1%, hn_b 0.1%, sc_name 0.1%, n_full_ratio 0.1%
+saved C:\amazon ml\student_resource\work/models_final.pkl
+total 368s, peak RSS 4.9 GB
