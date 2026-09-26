@@ -1,5 +1,5 @@
 """France-only sibling-conflict penalty on top of a DEC variant (decoding only, cached v7 test scores).
-Usage: python fr_sib.py [base=sub_dec3] [--clean]
+Usage: python fr_sib.py [base=sub_dec3|sub_dec4|submission_v7] [--clean] [--out NAME]
   --clean : also exclude function words, appended-word noise, common name parts (CLEAN_EXCLUDE) and place names (the
             200 most frequent tokens of test France addr_full, S1 + S2/S3); refill to 60 -> work/sub_fr_sib2/
 
@@ -34,10 +34,10 @@ CLEAN_EXCLUDE = {"de", "du", "des", "la", "le", "les", "l", "d", "and", "et", "e
 
 
 def main():
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    args = [a for i, a in enumerate(sys.argv[1:], 1) if not a.startswith("--") and sys.argv[i - 1] != "--out"]
     base = args[0] if args else "sub_dec3"
     clean = "--clean" in sys.argv
-    out_name = "sub_fr_sib2" if clean else "sub_fr_sib"
+    out_name = sys.argv[sys.argv.index("--out") + 1] if "--out" in sys.argv else ("sub_fr_sib2" if clean else "sub_fr_sib")
     P = BASE_PEN[base]
     s1n, s23n = load_country("test", "France", ["entity_id", "name_core"])
     df = Counter()
