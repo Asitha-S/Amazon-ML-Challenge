@@ -13,6 +13,8 @@ One fold assignment (GroupKFold by S1, 4 folds) is computed once on all pairs an
             the full candidate list; string group features and stage 2 on the kept pairs (as predict.py).
   --sib   : add the stage-2 sibling-support features (siblings.py).
 Fixed round counts (R1, R2) at lr 0.1 so that every configuration is trained identically.
+Datasets use free_raw_data=True: with False, every Dataset.subset() materialises a fancy-indexed copy of the
+raw matrix (~2 GB per fold here); predictions use the matrix held by Data instead.
 """
 import glob
 import json
@@ -45,6 +47,18 @@ DEFAULT_PATTERN = f"{WORK_DIR}/train_pairs_*_0.parquet"
 
 def log(m):
     print(m, flush=True)
+
+
+def peak_gb():
+    import psutil
+    mi = psutil.Process().memory_info()
+    return getattr(mi, "peak_wset", mi.rss) / 1e9
+
+
+def mem(tag):
+    import psutil
+    mi = psutil.Process().memory_info()
+    log(f"    [mem] {tag}: RSS {mi.rss / 1e9:.1f} GB, peak {getattr(mi, 'peak_wset', mi.rss) / 1e9:.1f} GB")
 
 
 def stage1_features(groups):
@@ -158,18 +172,22 @@ def fill_stage2(D, rows, p1, sib=None):
 def oof_two_stage(D, rows, sib=None, tag=""):
     """Stage-1 OOF p1 and stage-2 OOF p2 over `rows` using the global folds restricted to them."""
     k1 = len(D.feats1)
-    ds1 = lgb.Dataset(D.X[:, :k1], D.y, free_raw_data=False, params={"max_bin": PARAMS["max_bin"]}).construct()
+    mem(f"{tag} before stage-1 Dataset")
+    ds1 = lgb.Dataset(D.X[:, :k1], D.y, free_raw_data=True, params={"max_bin": PARAMS["max_bin"]}).construct()
+    mem(f"{tag} after stage-1 Dataset")
     p1 = np.zeros(len(D.y))
     for i in range(N_FOLDS):
         t = time.time()
         tr, te = rows[D.fold[rows] != i], rows[D.fold[rows] == i]
         m = train_rows(ds1, tr, R1)
+        if i == 0:
+            mem(f"{tag} after fold-0 training")
         p1[te] = predict(m, D.X, te, k1)
-        log(f"  {tag} stage-1 fold {i}: {len(tr)} train rows ({time.time() - t:.0f}s)")
+        log(f"  {tag} stage-1 fold {i}: {len(tr)} train rows ({time.time() - t:.0f}s, peak RSS {peak_gb():.1f} GB)")
     del ds1
     fill_stage2(D, rows, p1[rows], sib)
     k2 = D.X.shape[1]
-    ds2 = lgb.Dataset(D.X, D.y, free_raw_data=False, params={"max_bin": PARAMS["max_bin"]}).construct()
+    ds2 = lgb.Dataset(D.X, D.y, free_raw_data=True, params={"max_bin": PARAMS["max_bin"]}).construct()
     p2 = np.zeros(len(D.y))
     for i in range(N_FOLDS):
         tr, te = rows[D.fold[rows] != i], rows[D.fold[rows] == i]
@@ -221,6 +239,7 @@ def main():
         n_extra += len(siblings.SIB_NAMES)
     t0 = time.time()
     D = Data(opt("--pattern", DEFAULT_PATTERN), groups, n_extra)
+    mem("after loading")
     log(f"pairs {len(D.y)}, positives {int(D.y.sum())}, sampled S1 {len(D.s1_tab)}, stage-1 features {len(D.feats1)}, "
         f"groups {groups}, prune {prune}, sib {sib is not None} ({time.time() - t0:.0f}s)")
     if prune:
@@ -245,11 +264,11 @@ def main():
             p1, p2 = oof_two_stage(D, rtr, sib, f"loco {tr_c}->{te_c}")
             cal = IsotonicRegression(out_of_bounds="clip", y_min=0.0, y_max=1.0).fit(p2[rtr], D.y[rtr])
             k1 = len(D.feats1)
-            ds1 = lgb.Dataset(D.X[:, :k1], D.y, free_raw_data=False, params={"max_bin": PARAMS["max_bin"]}).construct()
+            ds1 = lgb.Dataset(D.X[:, :k1], D.y, free_raw_data=True, params={"max_bin": PARAMS["max_bin"]}).construct()
             m1 = train_rows(ds1, rtr, R1)
             del ds1
             fill_stage2(D, rtr, p1[rtr], sib)
-            ds2 = lgb.Dataset(D.X, D.y, free_raw_data=False, params={"max_bin": PARAMS["max_bin"]}).construct()
+            ds2 = lgb.Dataset(D.X, D.y, free_raw_data=True, params={"max_bin": PARAMS["max_bin"]}).construct()
             m2 = train_rows(ds2, rtr, R2)
             del ds2
             q1 = predict(m1, D.X, rte, k1)
@@ -261,11 +280,11 @@ def main():
     if "--final" in args:
         # cv_p1 / cv_p2 are the CV OOF predictions over rows_all
         k1 = len(D.feats1)
-        ds1 = lgb.Dataset(D.X[:, :k1], D.y, free_raw_data=False, params={"max_bin": PARAMS["max_bin"]}).construct()
+        ds1 = lgb.Dataset(D.X[:, :k1], D.y, free_raw_data=True, params={"max_bin": PARAMS["max_bin"]}).construct()
         m1 = train_rows(ds1, rows_all, R1)
         del ds1
         fill_stage2(D, rows_all, cv_p1[rows_all], sib)
-        ds2 = lgb.Dataset(D.X, D.y, free_raw_data=False, params={"max_bin": PARAMS["max_bin"]}).construct()
+        ds2 = lgb.Dataset(D.X, D.y, free_raw_data=True, params={"max_bin": PARAMS["max_bin"]}).construct()
         m2 = train_rows(ds2, rows_all, R2)
         del ds2
         cal = IsotonicRegression(out_of_bounds="clip", y_min=0.0, y_max=1.0).fit(cv_p2[rows_all], D.y[rows_all])
@@ -283,7 +302,7 @@ def main():
         log(f"saved {out}")
     with open(f"{WORK_DIR}/train_results_{tag}.json", "w") as f:
         json.dump(results, f, indent=1)
-    log(f"total {time.time() - t0:.0f}s")
+    log(f"total {time.time() - t0:.0f}s, peak RSS {peak_gb():.1f} GB")
 
 
 if __name__ == "__main__":
