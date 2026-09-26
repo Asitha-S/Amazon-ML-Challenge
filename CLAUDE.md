@@ -176,6 +176,21 @@ listed, US 5) plus digit-lookalike typos (6lobal, 8alaji); test France: farmacie
   for the final pruner refit); build_pairs US seed 1 peak 6.7 GB.
 - train.py now offsets ids per country (consistent across sample files); build_pairs writes features in chunks.
 
+### 2026-09-27: Kaggle GPU cross-encoder (kaggle_ce/)
+- `kaggle_ce/export_ce_data.py` -> work/kaggle_ce/data/: train_pairs (5,180,137 kept v7 train pairs, fold = train.py
+  fold), test_pairs (12,884,741 kept v7 test pairs), records (16.3M raw name/address). PRIVATE Kaggle dataset
+  `asithasrithar/amazon-ml-ce-data`.
+- `kaggle_ce/ce_train_score.py`: multilingual-e5-small (MIT) pair classifier, "name | address", max_len 96, fp16,
+  batch 256, 1 epoch lr 2e-5, negatives 3:1 per S1; model A trains on folds {0,1} and scores {2,3}, model B the
+  reverse; test = mean of A and B. Resumable (ckpt/state.json, 30 min checkpoints; also resumes from an attached
+  /kaggle/input/**/ckpt). Outputs ce_e5s_train_oof.parquet, ce_e5s_test.parquet (s1_id, cand_id, score).
+- Kernel `asithasrithar/amazon-ml-ce-e5s` (private, T4 GPU, internet on); kernel folders in work/kaggle_ce/kernel_*.
+  CPU smoke run (kernel amazon-ml-ce-smoke, CE_SMOKE=300) completed all phases. The CLI cannot read a running
+  kernel's log (look in the notebook UI); a GPU push can sit QUEUED for a long time.
+- Feature group CE (features.py; `CE_TAG` env, default e5s): ce_score (NaN if the pair was not scored) + has_ce, from
+  work/kaggle_ce/out/ce_<tag>_{train_oof,test}.parquet. Use: download the outputs there, then
+  `append_features.py CE` for train and test, then `train.py --groups ...,CE`. Not trained yet.
+
 ### Submission log
 | version | date | model | cands/S1 (Fr / In / US) | pred/S1 (Fr / In / US) | empty % (Fr / In / US) | files | CV | public LB |
 |---|---|---|---|---|---|---|---|---|
