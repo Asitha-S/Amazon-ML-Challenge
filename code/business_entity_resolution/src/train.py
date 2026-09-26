@@ -1,5 +1,6 @@
 """Two-stage LightGBM on the cached training pairs (build_pairs.py + append_features.py). Usage:
-    python train.py [--cv] [--loco] [--final] [--groups C,B] [--prune SETTING] [--sib] [--tag T] [--pattern GLOB]
+    python train.py [--cv] [--loco] [--final] [--groups C,B] [--group-version B=3] [--prune SETTING] [--sib] [--tag T]
+                    [--pattern GLOB]
 
 One fold assignment (GroupKFold by S1, 4 folds) is computed once on all pairs and reused everywhere.
   --cv    : stage-1 OOF over the 4 folds; stage 2 trained on OOF p1 (4 folds); isotonic calibration fitted
@@ -234,6 +235,10 @@ def main():
     args = sys.argv[1:]
     opt = lambda k, d: args[args.index(k) + 1] if k in args else d
     groups = [g for g in opt("--groups", "").split(",") if g]
+    for gv in [x for x in opt("--group-version", "").split(",") if x]:  # e.g. B=3: train on that group version
+        g, v = gv.split("=")
+        GROUPS[g]["version"] = int(v)
+        log(f"feature group {g}: version {v}")
     prune = opt("--prune", None)
     tag = opt("--tag", "baseline")
     sib = None

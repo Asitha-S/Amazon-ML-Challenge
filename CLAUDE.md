@@ -168,7 +168,14 @@ listed, US 5) plus digit-lookalike typos (6lobal, 8alaji); test France: farmacie
 | version | date | model | cands/S1 (Fr / In / US) | pred/S1 (Fr / In / US) | empty % (Fr / In / US) | files | CV | public LB |
 |---|---|---|---|---|---|---|---|---|
 | v1 | 2026-09-26 | two-stage, 57 feats, no pruning | 45.5 / 42.8 / 42.4 | 3.20 / 3.28 / 3.35 | 5.69 / 5.78 / 5.73 | cp 983 MB, mr 96 MB | 0.9753 | **0.966** |
-| v2 candidate (not submitted) | 2026-09-26 | + pruner th:0.03:8, C+B+A | 5.84 / 5.75 / 5.92 | 2.94 / 3.25 / 3.33 | 6.77 / 6.04 / 5.81 | cp 152 MB, mr 95 MB | 0.9788 | |
+| v2 | 2026-09-26 | + pruner th:0.03:8, C+B+A | 5.84 / 5.75 / 5.92 | 2.94 / 3.25 / 3.33 | 6.77 / 6.04 / 5.81 | cp 152 MB, mr 95 MB | 0.9788 | **0.971** |
+| v3b A/B candidate (work/submission_v3b) | 2026-09-26 | v2 + group B v3 (learned appended words) | same as v2 | 3.01 / 3.21 / 3.28 | 6.57 / 6.13 / 5.92 | same sizes | 0.9786 | |
+
+v2 = branch `submission-2` on GitHub (Asitha-S/Amazon-ML-Challenge; code at 841229e + gzipped outputs, models, logs).
+v3b (`train.py --final ... --group-version B=3 --tag v3b`, models work/models_v3b.pkl, B v3 sidecars needed to rescore):
+failed the LOCO gate (US->India 0.9346) but built as a leaderboard A/B test for France. Same candidate set as v2;
+keeps 99.2% (France) / 98.2% (India, US) of v2's matches; of the 32,540 flagged France S1 (v2: 0-1 matches despite
+>= 2 kept candidates with sc_full >= 0.6), 2,690 now get >= 2 matches. validate --check-ids PASS, subset OK.
 
 v2: validate_submission.py PASS with and without --check-ids; matches subset of candidates (0 violations); 3 S1
 without candidates. v2 vs v1 overlap: France keeps 91.3% of v1 matches (2.6% pruned away, 6.1% kept but below the
