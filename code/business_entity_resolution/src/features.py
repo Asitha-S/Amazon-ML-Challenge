@@ -34,6 +34,10 @@ FEATURE_NAMES = [
 
 _SP = pa.scalar(" ", pa.large_string())
 
+# Appended feature groups {name: {"names": [...], "fields": [...], "fn": ..., "prep": ...}}, filled below;
+# append_features.py computes a group for the cached train/test pairs into a row-aligned sidecar parquet.
+GROUPS = {}
+
 
 def _large(a):
     if isinstance(a, pa.ChunkedArray):
@@ -255,3 +259,131 @@ def compute_features(s1_tbl, s23_tbl, s1_idx, c_idx, workers=None, chunk=100_000
             if log and (i + 1) % 50 == 0:
                 log(f"      features {b}/{n}")
     return out
+
+
+# ================================================================ appended feature groups
+# Vocabularies are learned per split and country from UNLABELED records (prep sees the whole country's
+# S1 and S2/S3 tables of that split); nothing uses the country itself as a feature.
+from normalize import LEGAL_SUFFIX  # noqa: E402
+
+GENERIC_APPENDED = {"center", "centre", "services", "service", "partners", "enterprises", "plus"}
+DISTRACTOR_MIN_S23 = 100
+PW_MIN_WORDS, PW_MIN_SHARE, PW_S1_COMMON = 10, 0.8, 5
+
+
+def _doc_freq(a):
+    """Number of records containing each token of a string column -> dict token -> count."""
+    par, vals = _split(a)
+    enc = pc.dictionary_encode(vals)
+    words = enc.dictionary.to_pylist()
+    u = uniq(par * len(words) + np.asarray(enc.indices, dtype=np.int64))
+    return dict(zip(words, np.bincount(u % len(words), minlength=len(words)).tolist()))
+
+
+def _alias_prefix_words(names, alias_flag):
+    """First word (letters only, lower case) of the raw names of alias records: the pseudo-words."""
+    out = []
+    for n in pc.filter(names, pa.array(np.asarray(alias_flag) == 1)).to_pylist():
+        w = "".join(ch for ch in (n.split() or [""])[0].lower() if ch.isalpha())
+        if len(w) >= 5:
+            out.append(w)
+    return out
+
+
+def prep_vocab(t1, t23, log=print):
+    """Distractor tokens and pseudo-word endings, from unlabeled records of one split and country."""
+    df1, df23 = _doc_freq(t1["name_core"]), _doc_freq(t23["name_core"])
+    distract = {w for w, c in df23.items() if c >= DISTRACTOR_MIN_S23 and df1.get(w, 0) == 0}
+    pw = set(_alias_prefix_words(t23["business_name"], t23["name_alias_flag"]))
+    s1_words = {w for w, c in df1.items() if c >= 1 and w.isalpha()}
+    endings = set()
+    for L in (3, 4, 5):
+        cp, cs = {}, {}
+        for w in pw:
+            cp[w[-L:]] = cp.get(w[-L:], 0) + 1
+        for w in s1_words:
+            if len(w) > L:
+                cs[w[-L:]] = cs.get(w[-L:], 0) + 1
+        endings |= {e for e, c in cp.items() if c >= PW_MIN_WORDS and c / (c + cs.get(e, 0)) >= PW_MIN_SHARE}
+    s1_common = {w for w, c in df1.items() if c >= PW_S1_COMMON}
+    log(f"    vocab: {len(distract)} distractor tokens, {len(pw)} alias pseudo-words, {len(endings)} pseudo endings "
+        f"(e.g. {sorted(endings)[:12]})")
+    return dict(distract=distract, endings=endings, s1_common=s1_common, pw_words=pw)
+
+
+def _is_pseudo(w, ctx):
+    return (len(w) >= 5 and w.isalpha() and w not in ctx["s1_common"]
+            and (w in ctx["pw_words"] or any(w.endswith(e) for e in ctx["endings"])))
+
+
+def _word_mask(T, fn):
+    return np.array([fn(w) for w in T.words.to_pylist()], dtype=bool)
+
+
+def group_c(A, B, ctx):
+    n = len(A["name_core"])
+    T = _Tokens({"aa": A["addr_full"], "ab": B["addr_full"], "na": A["name_core"], "nb": B["name_core"]}, n)
+    f = {}
+    ka, kb = T.keys("aa"), T.keys("ab")
+    sa, sb, it = T.size(ka), T.size(kb), T.inter(ka, kb)
+    f["a_in_b"] = np.where(sa > 0, it / np.maximum(sa, 1), 0.0)
+    f["b_in_a"] = np.where(sb > 0, it / np.maximum(sb, 1), 0.0)
+    ha, hb = A["addr_hnum_digits"], B["addr_hnum_digits"]
+    both = _nz(ha) & _nz(hb)
+    eq = _eq(ha, hb)
+    la, lb = ha.to_pylist(), hb.to_pylist()
+    f["hd_eq"] = (both & eq) * 1.0
+    f["hd_contain"] = np.fromiter((bool(x) and bool(y) and x != y and (x in y or y in x) for x, y in zip(la, lb)),
+                                  dtype=np.float64, count=n)
+    f["hd_edit1"] = np.where(both & ~eq, _cp(Levenshtein.distance, la, lb) == 1, False) * 1.0
+    pa1, pb1 = phon_key_col(A["name_core"]).to_pylist(), phon_key_col(B["name_core"]).to_pylist()
+    r1 = _cp(fuzz.ratio, pa1, pb1)
+    r2 = _cp(fuzz.ratio, A["name_ph2"].to_pylist(), B["name_ph2"].to_pylist())
+    f["ph_max"] = np.maximum(r1, r2) / 100
+    f["alias_a"], f["alias_b"] = np.asarray(A["name_alias_flag"]) * 1.0, np.asarray(B["name_alias_flag"]) * 1.0
+    f["dom_a"], f["dom_b"] = np.asarray(A["name_had_domain"]) * 1.0, np.asarray(B["name_had_domain"]) * 1.0
+    dmask = _word_mask(T, lambda w: w in ctx["distract"])
+    f["dist_b"] = (T.size(T.keys("nb", dmask)) > 0) * 1.0
+    pmask = _word_mask(T, lambda w: _is_pseudo(w, ctx))
+    for side in ("a", "b"):
+        nt = T.ntok("n" + side)
+        npw = T.size(T.keys("n" + side, pmask))
+        f[f"pw_{side}"] = ((nt > 0) & (npw >= T.size(T.keys("n" + side)))) * 1.0
+    return f
+
+
+def group_b(A, B, ctx):
+    n = len(A["name_core"])
+    T = _Tokens({"na": A["name_core"], "nb": B["name_core"], "aa": A["addr_full"], "ab": B["addr_full"]}, n)
+    words = T.words.to_pylist()
+    dig = T.digit()
+    gen = np.array([w in GENERIC_APPENDED for w in words], dtype=bool)
+    suffixes = sorted(s for s in LEGAL_SUFFIX if len(s) >= 3)
+    jw = process.cdist(words, suffixes, scorer=JaroWinkler.normalized_similarity, dtype=np.float32, workers=-1)
+    leg = (jw.max(axis=1) >= 0.9) & ~dig & ~gen
+    pw = np.array([_is_pseudo(w, ctx) for w in words], dtype=bool) & ~gen & ~leg
+    oth = ~(dig | gen | leg | pw)
+    f = {}
+    ka, kb = T.keys("na"), T.keys("nb")
+    da, db = np.setdiff1d(ka, kb, assume_unique=True), np.setdiff1d(kb, ka, assume_unique=True)
+    for name, m in (("gen", gen), ("num", dig), ("leg", leg), ("pw", pw), ("oth", oth)):
+        for side, d in (("a", da), ("b", db)):
+            f[f"nd_{name}_{side}"] = T.size(d[m[d % T.V]])
+    ka, kb = T.keys("aa"), T.keys("ab")
+    da, db = np.setdiff1d(ka, kb, assume_unique=True), np.setdiff1d(kb, ka, assume_unique=True)
+    for side, d in (("a", da), ("b", db)):
+        f[f"ad_num_{side}"] = T.size(d[dig[d % T.V]])
+        f[f"ad_word_{side}"] = T.size(d[~dig[d % T.V]])
+    return f
+
+
+GROUPS["C"] = dict(
+    names=["a_in_b", "b_in_a", "hd_eq", "hd_contain", "hd_edit1", "ph_max", "alias_a", "alias_b", "dom_a", "dom_b",
+           "dist_b", "pw_a", "pw_b"],
+    fields=["name_core", "name_ph2", "addr_full", "addr_hnum_digits", "name_alias_flag", "name_had_domain", "business_name"],
+    fn=group_c, prep=prep_vocab)
+GROUPS["B"] = dict(
+    names=[f"nd_{t}_{s}" for t in ("gen", "num", "leg", "pw", "oth") for s in ("a", "b")]
+    + ["ad_num_a", "ad_num_b", "ad_word_a", "ad_word_b"],
+    fields=["name_core", "addr_full", "name_alias_flag", "business_name"],
+    fn=group_b, prep=prep_vocab)

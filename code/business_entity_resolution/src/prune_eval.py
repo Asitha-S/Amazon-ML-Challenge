@@ -1,18 +1,19 @@
 """Candidate-set size vs macro-F0.5 on the cached training pairs (work/train_pairs_*_0.parquet).
 Usage: python prune_eval.py [--reuse]
 
-1. Out-of-fold baseline: GroupKFold by S1 (4 folds), the current two-stage model (round counts of
-   work/models.pkl), stage 2 on OOF p1, isotonic calibration fitted on the OTHER folds' OOF p2.
+1. Baseline = work/oof_<tag>.parquet from `train.py --cv` (GroupKFold by S1, 4 folds, stage 2 on OOF p1,
+   isotonic calibration fitted on the other folds' OOF p2); its fold column is reused for the pruner.
 2. Option A: tighter sub-configurations of blocking.CONFIG chosen on the block_eval pools at
    10/15/20/25 cands/S1, applied to the OOF pairs (per-blocker ranks recovered from rk_* / rev*_*).
 3. Option B: a cheap pruner (LightGBM <= 50 trees, <= 31 leaves) on blocking-stage columns only,
    trained out-of-fold on the same folds; keep top-K or score >= t (at least 1, at most K_max).
 Every setting restricts the OOF pairs to the kept set and re-decodes (one S1 per candidate, then
-expected-F0.5); the models are not retrained. --reuse loads work/oof_v1.parquet instead of refitting;
---smoke runs on the 5k-S1 smoke pairs.
+expected-F0.5); the models are not retrained. The smallest setting within 0.002 of the baseline's overall
+macro-F0.5 is adopted: written to work/prune_choice.json (pruner.py syntax).
+Usage: python prune_eval.py [oof tag=baseline] [--smoke]
 """
 import itertools
-import pickle
+import re
 import sys
 import time
 
@@ -27,7 +28,7 @@ import block_select
 from metric import macro_f05_counts
 from model import STAGE1_FEATS, STAGE2_EXTRA, add_stage2_features, decode
 from paths import WORK_DIR
-from train import PARAMS, load, predict_rows
+import json
 
 PATTERN = f"{WORK_DIR}/train_pairs_*_0" + ("_smoke" if "--smoke" in sys.argv else "") + ".parquet"
 TAG = "_smoke" if "--smoke" in sys.argv else ""
@@ -135,28 +136,30 @@ class Evaluator:
 
 def main():
     t0 = time.time()
-    with open(f"{WORK_DIR}/models.pkl", "rb") as f:
-        models = pickle.load(f)
-    X, y, s1, cand, ctry, s1_tab = load(PATTERN)
+    tag = next((a for a in sys.argv[1:] if not a.startswith("--")), "baseline" + TAG)
+    o = pd.read_parquet(f"{WORK_DIR}/oof_{tag}.parquet")
     files = [f for f in sorted(__import__("glob").glob(PATTERN)) if not f.endswith("_s1.parquet")]
     B = load_block_cols(files)
-    folds = list(GroupKFold(n_splits=N_FOLDS).split(np.zeros(len(y)), groups=s1))
-    log(f"{len(y)} pairs, {len(s1_tab)} sampled S1 ({time.time() - t0:.0f}s)")
-    if "--reuse" in sys.argv:
-        o = pd.read_parquet(f"{WORK_DIR}/oof_v1{TAG}.parquet")
-        p = o["p"].values
-    else:
-        p, oof1, fold_of = oof_baseline(X, y, s1, folds, models)
-        pd.DataFrame({"s1": s1, "cand": cand, "label": y, "country": ctry, "fold": fold_of, "p1": oof1.astype(np.float32),
-                      "p": p.astype(np.float32)}).to_parquet(f"{WORK_DIR}/oof_v1{TAG}.parquet", index=False)
-    del X
+    assert len(B) == len(o), "OOF rows must be the full (unpruned) training pairs in file order"
+    s1, cand, y, ctry, p = o["s1"].values, o["cand"].values, o["label"].values.astype(np.int8), o["country"].values,         o["p"].values.astype(np.float64)
+    folds = [(np.flatnonzero(o["fold"].values != i), np.flatnonzero(o["fold"].values == i)) for i in range(N_FOLDS)]
+    tabs = []
+    for f in files:
+        country = re.search(r"train_pairs_([A-Za-z]+)_", f).group(1)
+        m = o["country"].values == country
+        off = int((o["s1"].values[m] - o["s1_idx"].values[m]).min())
+        st = pd.read_parquet(f.replace(".parquet", "_s1.parquet"))
+        tabs.append(pd.DataFrame({"s1": st["s1_idx"].values.astype(np.int64) + off, "n_truth": st["n_truth"].values,
+                                  "country": country}))
+    s1_tab = pd.concat(tabs, ignore_index=True)
+    log(f"{len(y)} pairs, {len(s1_tab)} sampled S1, baseline OOF {tag} ({time.time() - t0:.0f}s)")
     ev = Evaluator(s1, cand, y, ctry, p, s1_tab)
     rows = []
 
-    def add(option, setting, keep):
+    def add(option, setting, keep, machine=None):
         t = time.time()
         r = ev(keep)
-        rows.append((option, setting, r))
+        rows.append((option, setting, r, machine))
         log(f"  {option:9s} {setting:34s} cands India {r['India']['cands']:5.1f} US {r['US']['cands']:5.1f} "
             f"p99 {r['ALL']['p99']:5.0f} | F0.5 India {r['India']['f']:.4f} US {r['US']['f']:.4f} "
             f"ALL {r['ALL']['f']:.4f} | recall {r['ALL']['recall']:.4f} ({time.time() - t:.0f}s)")
@@ -202,7 +205,8 @@ def main():
         ok = [c for c in cands if c[2] <= budget]
         cuts, rec, k = max(ok, key=lambda c: c[1])
         log(f"option A @ {budget}: {block_select.fmt(cuts)} (pools: mean recall {rec:.4f}, max cands {k:.1f})")
-        add("A", f"<={budget}: {block_select.fmt(cuts)}".replace("rev_", "r").replace("fwd_", "f"), sub_mask(cuts))
+        add("A", f"<={budget}: {block_select.fmt(cuts)}".replace("rev_", "r").replace("fwd_", "f"), sub_mask(cuts),
+            "cfg:" + ",".join(f"{k}={v}" for k, v in cuts.items() if v))
 
     # ---- option B: pruner
     t = time.time()
@@ -218,26 +222,33 @@ def main():
         log(f"pruner OOF recall@K {c}: " + ", ".join(f"@{K} {v:.4f}" for K, v in rec.items())
             + f" (all candidates {y[m].sum() / nt[mt].sum():.4f})")
     for K in (3, 5, 8, 10, 15):
-        add("B top-K", f"K={K}", prk <= K)
+        add("B top-K", f"K={K}", prk <= K, f"top:{K}")
     for kmax in (8, 10, 15):
         for th in (0.001, 0.003, 0.01, 0.03, 0.05, 0.1, 0.2, 0.3):
-            add("B thresh", f"score>={th}, min 1, max {kmax}", ((score >= th) | (prk == 1)) & (prk <= kmax))
+            add("B thresh", f"score>={th}, min 1, max {kmax}", ((score >= th) | (prk == 1)) & (prk <= kmax),
+                f"th:{th}:{kmax}")
 
     # ---- summary table
     base = rows[0][2]["ALL"]["f"]
     best = None
-    for opt, sett, r in rows:
+    for opt, sett, r, mach in rows[1:]:
         if r["ALL"]["f"] >= base - 0.002 and (best is None or r["ALL"]["cands"] < best[2]["ALL"]["cands"]):
-            best = (opt, sett, r)
+            best = (opt, sett, r, mach)
     log("\n| option | setting | cands/S1 India | cands/S1 US | p99 | F0.5 India | F0.5 US | F0.5 all | delta all | recall | pred/S1 | empty |")
     log("|---|---|---|---|---|---|---|---|---|---|---|---|")
-    for opt, sett, r in rows:
+    for opt, sett, r, mach in rows:
         mark = " **<- smallest within 0.002**" if best and (opt, sett) == best[:2] else ""
         log(f"| {opt} | {sett}{mark} | {r['India']['cands']:.1f} | {r['US']['cands']:.1f} | {r['ALL']['p99']:.0f} | "
             f"{r['India']['f']:.4f} | {r['US']['f']:.4f} | {r['ALL']['f']:.4f} | {r['ALL']['f'] - base:+.4f} | "
             f"{r['ALL']['recall']:.4f} | {r['ALL']['pred']:.2f} | {r['ALL']['empty']:.2%} |")
     pd.DataFrame({"s1": s1, "cand": cand, "score": score.astype(np.float32), "prk": prk}).to_parquet(
-        f"{WORK_DIR}/pruner_oof_v1{TAG}.parquet", index=False)
+        f"{WORK_DIR}/pruner_oof_{tag}.parquet", index=False)
+    choice = dict(setting=best[3], option=best[0], label=best[1], baseline_f=base, f=best[2]["ALL"]["f"],
+                  delta=best[2]["ALL"]["f"] - base, cands_india=best[2]["India"]["cands"], cands_us=best[2]["US"]["cands"],
+                  p99=best[2]["ALL"]["p99"], oof=tag)
+    with open(f"{WORK_DIR}/prune_choice{TAG}.json", "w") as f:
+        json.dump(choice, f, indent=1)
+    log(f"ADOPTED: {choice}")
     log(f"total {time.time() - t0:.0f}s")
 
 

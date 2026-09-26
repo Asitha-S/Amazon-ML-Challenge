@@ -2,7 +2,8 @@
 entities, run the reverse blockers over ALL S2/S3 of the country (index = all S1) and the forward
 blockers for the sampled S1, compute pair + group features, label with ground truth.
 
-Usage: python build_pairs.py <country> <n_s1> [seed=0] [--smoke]
+Usage: python build_pairs.py <country> <n_s1> [seed=0] [--smoke] [--force]
+  Skips when the output is cached and valid (cache.code_hash unchanged).
   --smoke : a quick end-to-end slice: the sampled S1 + 20k other S1, their linked S2/S3 + 60k others.
 Writes work/train_pairs_<country>_<seed>[_smoke].parquet (pairs) and ..._s1.parquet (every sampled
 S1 with its number of true links, so the metric can include S1 without candidates)."""
@@ -15,6 +16,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import psutil
 
+import cache
 from blocking import BLOCKER_COLS, block_country, load_country
 from features import compute_features, FEATURE_NAMES, FIELDS
 from metric import parse_gt
@@ -36,6 +38,10 @@ def main():
     seed = int(args[2]) if len(args) > 2 else 0
     smoke = "--smoke" in sys.argv
     tag = f"{country}_{seed}" + ("_smoke" if smoke else "")
+    out = f"{WORK_DIR}/train_pairs_{tag}.parquet"
+    if cache.valid(out) and "--force" not in sys.argv:
+        log(f"{out} is cached and valid (code hash {cache.code_hash()}); nothing to do (--force rebuilds)")
+        return
     t0 = time.time()
     ids1, ids23 = load_country("train", country, ["entity_id"])
     ids1, ids23 = ids1["entity_id"].to_numpy(), ids23["entity_id"].to_numpy()
@@ -93,7 +99,8 @@ def main():
         if pairs[c].dtype == bool:
             pairs[c] = pairs[c].astype(np.int8)
     log(f"features {len(FEATURE_NAMES)} + group features in {time.time() - t:.0f}s, peak RSS {rss():.1f} GB")
-    pq.write_table(pa.Table.from_pandas(pairs, preserve_index=False), f"{WORK_DIR}/train_pairs_{tag}.parquet")
+    pq.write_table(pa.Table.from_pandas(pairs, preserve_index=False), out)
+    cache.write_meta(out, n_s1=int(len(sel)), seed=seed)
     nt = np.bincount(np.searchsorted(sel, ti), minlength=len(sel))
     pd.DataFrame({"s1_idx": sel_l, "n_truth": nt.astype(np.int16)}).to_parquet(
         f"{WORK_DIR}/train_pairs_{tag}_s1.parquet", index=False)
