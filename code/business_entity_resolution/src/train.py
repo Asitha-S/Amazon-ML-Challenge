@@ -67,83 +67,86 @@ def stage1_features(groups):
 
 
 class Data:
-    """All cached training pairs in one F-ordered float32 matrix + row metadata."""
+    """Cached training pairs -> one F-ordered float32 matrix + row metadata. Pruning (optional) is decided
+    first, on all pairs (light metadata + blocking columns; OOF pruner scores on the global folds), and feature
+    columns are then read one at a time for the KEPT rows only (peak RAM ~ kept rows, not all pairs)."""
 
-    def __init__(self, pattern, groups, n_extra_stage2):
+    def __init__(self, pattern, groups, n_extra_stage2, prune=None, keep_prune_data=False):
         files = [f for f in sorted(glob.glob(pattern)) if re.search(r"train_pairs_[A-Za-z]+_\d+(_smoke)?\.parquet$", f)]
         self.files = files
         self.feats1 = stage1_features(groups)
-        n = sum(pq.ParquetFile(f).metadata.num_rows for f in files)
-        k1 = len(self.feats1)
-        self.X = np.empty((n, k1 + n_extra_stage2), dtype=np.float32, order="F")
-        self.y = np.empty(n, dtype=np.int8)
-        self.s1 = np.empty(n, dtype=np.int64)
-        self.cand = np.empty(n, dtype=np.int64)
-        self.ctry = np.empty(n, dtype=object)
-        self.local = np.empty((n, 2), dtype=np.int32)  # s1_idx, c_idx within the country tables
-        base_cols = [c for c in self.feats1 if not any(c in GROUPS[g]["names"] for g in groups)]
-        tabs, o, off1, off23 = [], 0, 0, 0
+        # 1. light metadata of all pairs
+        ys, s1s, cands, ctrys, locs, tabs, sizes = [], [], [], [], [], [], []
+        off1 = off23 = 0
         for f in files:
             assert cache.valid(f), f"{f} is stale for code hash {cache.code_hash()}"
             country = re.search(r"train_pairs_([A-Za-z]+)_", os.path.basename(f)).group(1)
-            t = pq.read_table(f, columns=base_cols + ["label", "s1_idx", "c_idx"])
+            t = pq.read_table(f, columns=["label", "s1_idx", "c_idx"])
             m = t.num_rows
-            for c in base_cols:
-                self.X[o:o + m, self.feats1.index(c)] = t[c].to_numpy()
-            for g in groups:
-                gp = cache.group_path(f, g, "train")
-                assert cache.valid(gp, rows=m), f"feature group {g} missing for {f}: run append_features.py {g} train"
-                gt = pq.read_table(gp)
-                for c in GROUPS[g]["names"]:
-                    self.X[o:o + m, self.feats1.index(c)] = gt[c].to_numpy()
-            self.y[o:o + m] = t["label"].to_numpy()
-            self.local[o:o + m, 0] = t["s1_idx"].to_numpy()
-            self.local[o:o + m, 1] = t["c_idx"].to_numpy()
-            self.s1[o:o + m] = self.local[o:o + m, 0].astype(np.int64) + off1
-            self.cand[o:o + m] = self.local[o:o + m, 1].astype(np.int64) + off23
-            self.ctry[o:o + m] = country
+            loc = np.stack([t["s1_idx"].to_numpy(), t["c_idx"].to_numpy()], axis=1).astype(np.int32)
+            ys.append(t["label"].to_numpy().astype(np.int8))
+            s1s.append(loc[:, 0].astype(np.int64) + off1)
+            cands.append(loc[:, 1].astype(np.int64) + off23)
+            ctrys.append(np.full(m, country, dtype=object))
+            locs.append(loc)
             st = pd.read_parquet(f.replace(".parquet", "_s1.parquet"))
             st["s1"] = st["s1_idx"].astype(np.int64) + off1
             st["country"] = country
             tabs.append(st[["s1", "s1_idx", "n_truth", "country"]])
-            off1 = int(max(self.s1[o:o + m].max(), st["s1"].max())) + 1
-            off23 = int(self.cand[o:o + m].max()) + 1
-            o += m
-            del t
-            log(f"  {os.path.basename(f)}: {m} pairs, {len(st)} sampled S1, {int(self.y[o - m:o].sum())} positives")
+            off1 = int(max(s1s[-1].max(), st["s1"].max())) + 1
+            off23 = int(cands[-1].max()) + 1
+            sizes.append(m)
+            log(f"  {os.path.basename(f)}: {m} pairs, {len(st)} sampled S1, {int(ys[-1].sum())} positives")
+        y, s1 = np.concatenate(ys), np.concatenate(s1s)
+        n = len(y)
         self.s1_tab = pd.concat(tabs, ignore_index=True)
-        # one fold assignment per S1, on all pairs
-        self.fold = np.empty(n, dtype=np.int8)
-        for i, (_, b) in enumerate(GroupKFold(n_splits=N_FOLDS).split(np.zeros(n), groups=self.s1)):
-            self.fold[b] = i
-        self.rows = np.arange(n)
-
-    def block_cols(self, cols):
-        parts = [pq.read_table(f, columns=cols).to_pandas() for f in self.files]
-        return pd.concat(parts, ignore_index=True)
-
-
-def apply_prune(D, setting):
-    """Restrict D.rows to the kept set; pruner scores on the training pairs are out-of-fold."""
-    B = D.block_cols(["s1_idx"] + pruner.PRUNE_FEATS)
-    B["s1_idx"] = D.s1
-    score = None
-    if not setting.startswith("cfg:"):
-        Xp = B[pruner.PRUNE_FEATS].to_numpy(np.float32)
-        score = np.zeros(len(D.y))
-        for i in range(N_FOLDS):
-            tr, te = D.fold != i, D.fold == i
-            score[te] = pruner.fit(Xp[tr], D.y[tr]).predict(Xp[te])
-    keep = pruner.keep_mask(B, setting, score)
-    D.rows = np.flatnonzero(keep)
-    # string group features over the kept pairs (predict.py computes them the same way)
-    for col, name in (("n_tsr", "gap_tsr"), ("a_tsr", "gap_atsr")):
-        j, jg = D.feats1.index(col), D.feats1.index(name)
-        v = pd.Series(D.X[D.rows, j]).groupby(D.s1[D.rows]).transform("max").values - D.X[D.rows, j]
-        D.X[D.rows, jg] = v
-    log(f"pruning {setting}: kept {len(D.rows)} of {len(D.y)} pairs ({len(D.rows) / len(D.s1_tab):.2f}/S1), "
-        f"positives kept {D.y[D.rows].sum() / D.y.sum():.4f}")
-    return score
+        # 2. one fold assignment per S1, on all pairs
+        fold = np.empty(n, dtype=np.int8)
+        for i, (_, b) in enumerate(GroupKFold(n_splits=N_FOLDS).split(np.zeros(n), groups=s1)):
+            fold[b] = i
+        # 3. pruning on all pairs
+        keep = np.ones(n, dtype=bool)
+        self.prune_fit = None
+        if prune:
+            B = pd.concat([pq.read_table(f, columns=pruner.PRUNE_FEATS).to_pandas() for f in files], ignore_index=True)
+            B["s1_idx"] = s1
+            score = None
+            if not prune.startswith("cfg:"):
+                Xp = B[pruner.PRUNE_FEATS].to_numpy(np.float32)
+                score = np.zeros(n)
+                for i in range(N_FOLDS):
+                    tr, te = fold != i, fold == i
+                    score[te] = pruner.fit(Xp[tr], y[tr]).predict(Xp[te])
+                if keep_prune_data:
+                    self.prune_fit = (Xp, y)
+                del Xp
+            keep = pruner.keep_mask(B, prune, score)
+            del B
+            log(f"pruning {prune}: kept {int(keep.sum())} of {n} pairs ({keep.sum() / len(self.s1_tab):.2f}/S1), "
+                f"positives kept {y[keep].sum() / y.sum():.4f}")
+        kept = np.flatnonzero(keep)
+        self.n_all, self.y_all_pos = n, int(y.sum())
+        self.y, self.s1, self.fold = y[kept], s1[kept], fold[kept]
+        self.cand, self.ctry = np.concatenate(cands)[kept], np.concatenate(ctrys)[kept]
+        self.local = np.concatenate(locs)[kept]
+        # 4. features of the kept rows, column by column
+        k1 = len(self.feats1)
+        self.X = np.empty((len(kept), k1 + n_extra_stage2), dtype=np.float32, order="F")
+        base_cols = [c for c in self.feats1 if not any(c in GROUPS[g]["names"] for g in groups)]
+        starts = np.r_[0, np.cumsum(sizes)]
+        for fi, f in enumerate(files):
+            lo, hi = np.searchsorted(kept, [starts[fi], starts[fi + 1]])
+            idx = kept[lo:hi] - starts[fi]
+            srcs = [(f, base_cols)] + [(cache.group_path(f, g, "train"), GROUPS[g]["names"]) for g in groups]
+            for path, cols in srcs:
+                assert cache.valid(path, rows=sizes[fi]), f"{path} missing or stale: run append_features.py"
+                for c in cols:
+                    self.X[lo:hi, self.feats1.index(c)] = pq.read_table(path, columns=[c])[c].to_numpy()[idx]
+        if prune:  # string group features over the kept pairs (predict.py computes them the same way)
+            for col, name in (("n_tsr", "gap_tsr"), ("a_tsr", "gap_atsr")):
+                j, jg = self.feats1.index(col), self.feats1.index(name)
+                self.X[:, jg] = pd.Series(self.X[:, j]).groupby(self.s1).transform("max").values - self.X[:, j]
+        self.rows = np.arange(len(kept))
 
 
 def train_rows(ds, rows, rounds):
@@ -238,12 +241,10 @@ def main():
         sib = siblings.sibling_features
         n_extra += len(siblings.SIB_NAMES)
     t0 = time.time()
-    D = Data(opt("--pattern", DEFAULT_PATTERN), groups, n_extra)
+    D = Data(opt("--pattern", DEFAULT_PATTERN), groups, n_extra, prune, keep_prune_data="--final" in args)
     mem("after loading")
     log(f"pairs {len(D.y)}, positives {int(D.y.sum())}, sampled S1 {len(D.s1_tab)}, stage-1 features {len(D.feats1)}, "
         f"groups {groups}, prune {prune}, sib {sib is not None} ({time.time() - t0:.0f}s)")
-    if prune:
-        apply_prune(D, prune)
     rows_all = D.rows
     results = {}
     if "--cv" in args or "--final" in args:
@@ -290,8 +291,7 @@ def main():
         cal = IsotonicRegression(out_of_bounds="clip", y_min=0.0, y_max=1.0).fit(cv_p2[rows_all], D.y[rows_all])
         prune_model = None
         if prune and not prune.startswith("cfg:"):
-            B = D.block_cols(pruner.PRUNE_FEATS)
-            prune_model = pruner.fit(B.to_numpy(np.float32), D.y)
+            prune_model = pruner.fit(*D.prune_fit)  # all training pairs (not only the kept ones)
         feats2 = D.feats1 + STAGE2_EXTRA + (list(__import__("siblings").SIB_NAMES) if sib else [])
         imp = pd.Series(m2.feature_importance("gain"), index=feats2).sort_values(ascending=False)
         log("top 20 features (stage-2 gain): " + ", ".join(f"{k} {v / imp.sum():.1%}" for k, v in imp.head(20).items()))

@@ -9,7 +9,9 @@ Scoring: blocking-stage group features on the full candidate list (as in trainin
 stage 1, stage 2, calibration -> after all chunks of a country: one S1 per candidate, then the
 expected-F0.5 decoder. candidate_pairs.tsv is exactly the kept (scored) set.
 
-Usage: python predict.py [--rescore] [--countries India,US,France] [--miss-rate 0.0] [--out DIR] [--tag T] [--smoke]
+Usage: python predict.py [--rescore] [--countries India,US,France] [--miss-rate 0.0] [--extra-miss-rate 0.02]
+                         [--models PKL] [--out DIR] [--tag T] [--smoke]
+  --extra-miss-rate : a second decoding of the same scores -> work/<tag>matching_results_mr<rate>.tsv
   --rescore : caches must exist and be valid; never blocks or computes features.
   --out/--tag : write DIR/<tag>matching_results.tsv etc. (default output/, no tag)."""
 import os
@@ -147,7 +149,7 @@ def score_rows(sub, F, models, t23=None):
     return models["cal"].predict(p2).astype(np.float32)
 
 
-def run_country(country, models, miss_rate, smoke, rescore):
+def run_country(country, models, miss_rate, smoke, rescore, extra_mr=None):
     t0 = time.time()
     cands_path = ensure_cache(country, smoke, rescore)
     groups = models.get("groups", ["base"])
@@ -190,10 +192,17 @@ def run_country(country, models, miss_rate, smoke, rescore):
         del cands
     s1_k, c_k = np.concatenate(s1_parts), np.concatenate(c_parts)
     p_k = np.concatenate(p_parts).astype(np.float64)
+    pq.write_table(pa.table({"s1_idx": s1_k, "c_idx": c_k, "p": p_k.astype(np.float32)}),
+                   f"{WORK_DIR}/test_scored_{country}{'_smoke' if smoke else ''}.parquet")
     ku = assign_unique(s1_k, c_k, p_k)
-    sel = np.zeros(len(p_k), dtype=bool)
     ui = np.flatnonzero(ku)
-    sel[ui[decode_sets(s1_k[ui], p_k[ui], miss_rate)]] = True
+
+    def decode_mr(mr):
+        m = np.zeros(len(p_k), dtype=bool)
+        m[ui[decode_sets(s1_k[ui], p_k[ui], mr)]] = True
+        return m
+
+    sel = decode_mr(miss_rate)
     t_dec = time.time()
     ids1, ids23 = _load(country, ["entity_id"], smoke)
     ids1 = pa.array(ids1["entity_id"].to_numpy(), pa.large_string())
@@ -208,8 +217,15 @@ def run_country(country, models, miss_rate, smoke, rescore):
               score_seconds=t_dec - t_score, seconds=time.time() - t0, peak_rss_gb=rss()[1])
     log(f"[{country}] kept {len(p_k)} of {n_block} pairs ({st['cands_per_s1']:.2f}/S1, prune={prune}); "
         f"{st['matches_per_s1']:.2f} matches/S1, empty {st['empty_pct']:.2f}%; {st['seconds']:.0f}s, peak {st['peak_rss_gb']:.1f} GB")
+    extra = None
+    if extra_mr is not None:
+        sx = decode_mr(extra_mr)
+        nx = np.bincount(s1_k[sx], minlength=n1)
+        st.update({f"matches_per_s1_mr{extra_mr}": float(nx.mean()), f"empty_pct_mr{extra_mr}": float((nx == 0).mean() * 100)})
+        extra = pa.table({"source1_entity_id": ids1,
+                          "matched_entity_ids": _join_ids(ids23.take(pa.array(c_k[sx])), s1_k[sx], n1, -p_k[sx])})
     return (pa.table({"source1_entity_id": ids1, "candidate_entity_ids": cand_str}),
-            pa.table({"source1_entity_id": ids1, "matched_entity_ids": match_str}), st)
+            pa.table({"source1_entity_id": ids1, "matched_entity_ids": match_str}), st, extra)
 
 
 def write_tsv(tables, path, header):
@@ -226,6 +242,8 @@ def main():
     smoke, rescore = "--smoke" in args, "--rescore" in args
     opt = lambda k, d: args[args.index(k) + 1] if k in args else d
     miss_rate = float(opt("--miss-rate", 0.0))
+    extra_mr = float(opt("--extra-miss-rate", "nan"))
+    extra_mr = None if extra_mr != extra_mr else extra_mr
     models_path = opt("--models", f"{WORK_DIR}/models.pkl")
     with open(models_path, "rb") as f:
         models = pickle.load(f)
@@ -234,17 +252,22 @@ def main():
     out_dir = opt("--out", WORK_DIR if smoke else OUT_DIR)
     tag = opt("--tag", "smoke_" if smoke else "")
     t0 = time.time()
-    cand_t, match_t, stats = [], [], []
+    cand_t, match_t, extra_t, stats = [], [], [], []
     for c in countries:
-        ct, mt, st = run_country(c, models, miss_rate, smoke, rescore)
+        ct, mt, st, xt = run_country(c, models, miss_rate, smoke, rescore, extra_mr)
         cand_t.append(ct)
         match_t.append(mt)
+        extra_t.append(xt)
         stats.append(st)
     os.makedirs(out_dir, exist_ok=True)
     if smoke or set(countries) == set(all_c):
         write_tsv(cand_t, f"{out_dir}/{tag}candidate_pairs.tsv", ["source1_entity_id", "candidate_entity_ids"])
         write_tsv(match_t, f"{out_dir}/{tag}matching_results.tsv", ["source1_entity_id", "matched_entity_ids"])
         log(f"wrote {out_dir}/{tag}candidate_pairs.tsv and {tag}matching_results.tsv")
+        if extra_mr is not None:
+            xp = f"{WORK_DIR}/{tag}matching_results_mr{str(extra_mr).replace('0.', '0')}.tsv"
+            write_tsv(extra_t, xp, ["source1_entity_id", "matched_entity_ids"])
+            log(f"wrote {xp} (miss_rate {extra_mr})")
     pd.DataFrame(stats).to_csv(f"{WORK_DIR}/{tag}predict_stats.tsv", sep="\t", index=False)
     log(pd.DataFrame(stats).to_string(index=False))
     log(f"total {time.time() - t0:.0f}s, peak RSS {rss()[1]:.1f} GB")
