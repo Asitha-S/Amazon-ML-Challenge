@@ -1,5 +1,7 @@
 """France-only sibling-conflict penalty on top of a DEC variant (decoding only, cached v7 test scores).
-Usage: python fr_sib.py [base=sub_dec3]
+Usage: python fr_sib.py [base=sub_dec3] [--clean]
+  --clean : also exclude function words, appended-word noise, common name parts (CLEAN_EXCLUDE) and place names (the
+            200 most frequent tokens of test France addr_full, S1 + S2/S3); refill to 60 -> work/sub_fr_sib2/
 
 France org-type vocabulary (unsupervised): the 60 most frequent test France S1 name_core tokens, excluding
 LEGAL_SUFFIX, FR_LEGAL, honorifics and tokens with digits. For a France pair: org = name tokens in the vocabulary,
@@ -24,17 +26,36 @@ from paths import WORK_DIR
 BASE_PEN = {"sub_dec3": dict(different=3.0, cand_addr_empty=1.5, sib=2.0, same=2.5, fr_mult=1.5),
             "sub_dec4": dict(different=1.5, cand_addr_empty=0.75, sib=1.0, same=1.25, fr_mult=1.5),
             "submission_v7": dict(different=0.0, cand_addr_empty=0.0, sib=0.0, same=0.0, fr_mult=1.0)}
-SIB_PEN, N_VOCAB = 3.0, 60
+SIB_PEN, N_VOCAB, N_PLACE = 3.0, 60, 200
+CLEAN_EXCLUDE = {"de", "du", "des", "la", "le", "les", "l", "d", "and", "et", "en", "au", "aux",
+                 "france", "groupe", "fils", "freres", "associes", "holding", "international", "distribution",
+                 "developpement", "participations", "compagnie", "societe", "service",
+                 "saint", "sainte", "jean"}
 
 
 def main():
-    base = sys.argv[1] if len(sys.argv) > 1 else "sub_dec3"
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    base = args[0] if args else "sub_dec3"
+    clean = "--clean" in sys.argv
+    out_name = "sub_fr_sib2" if clean else "sub_fr_sib"
     P = BASE_PEN[base]
     s1n, s23n = load_country("test", "France", ["entity_id", "name_core"])
     df = Counter()
     for n in s1n["name_core"].to_numpy():
         df.update(set(n.split()))
     excl = set(LEGAL_SUFFIX) | FR_LEGAL | set(HONORIFIC)
+    if clean:
+        a1, a23 = load_country("test", "France", ["addr_full"])
+        adf = Counter()
+        for col in (a1["addr_full"].to_numpy(), a23["addr_full"].to_numpy()):
+            for x in col:
+                adf.update(set(x.split()))
+        places = {w for w, _ in adf.most_common(N_PLACE)}
+        del a1, a23
+        dropped = sorted((places | CLEAN_EXCLUDE) & {w for w, _ in df.most_common(120)})
+        print(f"cleaning: excluded {len(CLEAN_EXCLUDE)} hand-listed words + {len(places)} top address tokens; "
+              f"of the 120 most frequent name tokens this removes: {', '.join(dropped)}")
+        excl |= places | CLEAN_EXCLUDE
     vocab = [w for w, _ in df.most_common() if w not in excl and not any(ch.isdigit() for ch in w)][:N_VOCAB]
     print(f"France org-type vocabulary (top {N_VOCAB} S1 name tokens by document frequency):")
     print(", ".join(f"{w} ({df[w]})" for w in vocab))
@@ -64,9 +85,9 @@ def main():
     print(f"\nkept France pairs {len(t)}; sibling_conflict flagged {int(conf.sum())} ({conf.mean():.2%}); "
           f"among v7 France matches {int((conf & in7).sum())} ({(conf & in7).sum() / in7.sum():.2%})")
     print(f"France matches/S1: v7 {np.bincount(s1[in7], minlength=n1).mean():.3f} | {base} {kb.mean():.3f} | "
-          f"sub_fr_sib {k.mean():.3f}")
+          f"{out_name} {k.mean():.3f}")
     print(f"France empty %:    v7 {(np.bincount(s1[in7], minlength=n1) == 0).mean() * 100:.2f} | {base} "
-          f"{(kb == 0).mean() * 100:.2f} | sub_fr_sib {(k == 0).mean() * 100:.2f}")
+          f"{(kb == 0).mean() * 100:.2f} | {out_name} {(k == 0).mean() * 100:.2f}")
     print(f"v7 France matches removed: {int((in7 & ~sel).sum())} in total ({int((in7 & ~sel & conf).sum())} flagged "
           f"sibling_conflict); vs {base}: {int((sel_base & ~sel).sum())} removed, {int((sel & ~sel_base).sum())} added")
     rows = {}
@@ -74,7 +95,7 @@ def main():
     for a, b in zip(s1[sel][order], c[sel][order]):
         rows.setdefault(ids1[a], []).append(ids23[b])
     fr = set(ids1)
-    out = f"{WORK_DIR}/sub_fr_sib"
+    out = f"{WORK_DIR}/{out_name}"
     os.makedirs(out, exist_ok=True)
     with open(f"{WORK_DIR}/{base}/matching_results.tsv", encoding="utf-8", newline="") as fi, \
             open(f"{out}/matching_results.tsv", "w", encoding="utf-8", newline="") as fo:
