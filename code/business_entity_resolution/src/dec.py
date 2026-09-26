@@ -1,5 +1,8 @@
 """Fixed house-number-group decoding penalties on the cached v7 test scores (decoding only).
-Usage: python dec.py <name> <pen_different> <pen_cand_empty>
+Usage: python dec.py <name> <pen_different> <pen_cand_empty> [pen_sib pen_sameaddr] [--fr-mult 1.5]
+Extra multi-label groups (penalties add up): G_sib = house number different AND the names differ by a real word
+(B: nd_oth_a + nd_oth_b >= 1); G_sameaddr = a_in_b >= 0.9 AND b_in_a >= 0.9 AND n_tsr < 0.6 AND pw_b == 0 AND
+alias_b == 0 (a different real name at the same address). All penalties x the country multiplier (France: --fr-mult).
 Groups (cached features): cand_addr_empty (a_has_b = 0) > equal (hd_eq) > contains (hd_contain) > edit1 (hd_edit1)
 > both_missing (no house number on either side) > different (both have one, none of the above) > one_missing.
 p' = sigmoid(logit(p) - penalty[group]); then one S1 per candidate + expected-F0.5 decoder.
@@ -25,9 +28,11 @@ def table(country):
     cand = pd.read_parquet(f"{WORK_DIR}/test_cands_{country}.parquet", columns=["s1_idx", "c_idx"])
     cand["pos"] = np.arange(len(cand))
     pos = sc.merge(cand, on=["s1_idx", "c_idx"], how="left")["pos"].values
-    b = pq.read_table(f"{WORK_DIR}/test_feats_{country}.parquet", columns=["hn_a", "hn_b", "a_has_b"])
-    c = pq.read_table(f"{WORK_DIR}/test_feats_{country}.C.parquet", columns=["hd_eq", "hd_contain", "hd_edit1"])
-    F = {k: t[k].to_numpy()[pos] for t in (b, c) for k in t.column_names}
+    b = pq.read_table(f"{WORK_DIR}/test_feats_{country}.parquet", columns=["hn_a", "hn_b", "a_has_b", "n_tsr"])
+    c = pq.read_table(f"{WORK_DIR}/test_feats_{country}.C.parquet",
+                      columns=["hd_eq", "hd_contain", "hd_edit1", "a_in_b", "b_in_a", "pw_b", "alias_b"])
+    bb = pq.read_table(f"{WORK_DIR}/test_feats_{country}.B.parquet", columns=["nd_oth_a", "nd_oth_b"])
+    F = {k: t[k].to_numpy()[pos] for t in (b, c, bb) for k in t.column_names}
     g = np.full(len(sc), "one_missing", dtype=object)
     both = (F["hn_a"] > 0.5) & (F["hn_b"] > 0.5)
     g[both] = "different"
@@ -37,6 +42,9 @@ def table(country):
     g[F["hd_eq"] > 0.5] = "equal"
     g[F["a_has_b"] < 0.5] = "cand_addr_empty"
     sc["group"] = g
+    sc["g_sib"] = (g == "different") & (F["nd_oth_a"] + F["nd_oth_b"] >= 1)
+    sc["g_sameaddr"] = ((F["a_in_b"] >= 0.9) & (F["b_in_a"] >= 0.9) & (F["n_tsr"] < 0.6) & (F["pw_b"] < 0.5)
+                        & (F["alias_b"] < 0.5))
     return sc
 
 
@@ -63,10 +71,15 @@ def v7_keys(country, ids1, ids23):
 
 
 def main():
-    name, pen_diff, pen_empty = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    name, pen_diff, pen_empty = args[0], float(args[1]), float(args[2])
+    pen_sib = float(args[3]) if len(args) > 3 else 0.0
+    pen_same = float(args[4]) if len(args) > 4 else 0.0
+    fr_mult = float(sys.argv[sys.argv.index("--fr-mult") + 1]) if "--fr-mult" in sys.argv else 1.0
     pen = {"different": pen_diff, "cand_addr_empty": pen_empty}
     rows, t0 = {}, time.time()
-    print(f"### {name}: penalty different {pen_diff}, candidate address empty {pen_empty}")
+    print(f"### {name}: penalty different {pen_diff}, candidate address empty {pen_empty}, G_sib +{pen_sib}, "
+          f"G_sameaddr +{pen_same}; France x{fr_mult}")
     print("| country | v7 matches/S1 | new matches/S1 | v7 empty % | new empty % | v7 matches removed by group | new matches added |")
     print("|---|---|---|---|---|---|---|")
     for country in ("France", "India", "US"):
@@ -75,16 +88,22 @@ def main():
         ids1, ids23 = ids1["entity_id"].to_numpy(), ids23["entity_id"].to_numpy()
         s1, c, p0 = t.s1_idx.values, t.c_idx.values, t.p.values.astype(np.float64)
         q = np.clip(p0, 1e-7, 1 - 1e-7)
-        lg = np.log(q / (1 - q)) - t["group"].map(pen).fillna(0.0).to_numpy()
+        mult = fr_mult if country == "France" else 1.0
+        penalty = (t["group"].map(pen).fillna(0.0).to_numpy() + pen_sib * t.g_sib.values + pen_same * t.g_sameaddr.values)
+        lg = np.log(q / (1 - q)) - mult * penalty
         p = 1.0 / (1.0 + np.exp(-lg))
         sel = decode(s1, c, p)
         key = s1.astype(np.int64) * len(ids23) + c
         in7 = np.isin(key, v7_keys(country, ids1, ids23))
         n1 = len(ids1)
         k7, kn = np.bincount(s1[in7], minlength=n1), np.bincount(s1[sel], minlength=n1)
-        rem = t.loc[in7 & ~sel, "group"].value_counts().to_dict()
+        removed = in7 & ~sel
+        rem = t.loc[removed, "group"].value_counts().to_dict()
+        rem["G_sib"] = int(t.g_sib.values[removed].sum())
+        rem["G_sameaddr"] = int(t.g_sameaddr.values[removed].sum())
         print(f"| {country} | {k7.mean():.3f} | {kn.mean():.3f} | {(k7 == 0).mean() * 100:.2f} | {(kn == 0).mean() * 100:.2f} | "
-              f"{', '.join(f'{g} {rem[g]}' for g in GROUPS if g in rem)} | {int((sel & ~in7).sum())} |", flush=True)
+              f"{', '.join(f'{g} {rem[g]}' for g in GROUPS + ['G_sib', 'G_sameaddr'] if rem.get(g))} | "
+              f"{int((sel & ~in7).sum())} |", flush=True)
         order = np.lexsort((-p[sel], s1[sel]))
         for a, b in zip(s1[sel][order], c[sel][order]):
             rows.setdefault(ids1[a], []).append(ids23[b])
