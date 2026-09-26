@@ -73,7 +73,13 @@ def main():
         s1, s23 = load_country(split, country.split("_")[0], G["fields"])
         t1, t23 = _columns(s1, G["fields"]), _columns(s23, G["fields"])
         del s1, s23
-        ctx = G["prep"](t1, t23, log) if G.get("prep") else None
+        prep = G.get("prep")
+        if prep is None:
+            ctx = None
+        elif "split" in __import__("inspect").signature(prep).parameters:
+            ctx = prep(t1, t23, log, split=split)
+        else:
+            ctx = prep(t1, t23, log)
         if isinstance(ctx, dict):
             ctx["b_version"] = version
         pf = pq.ParquetFile(path)

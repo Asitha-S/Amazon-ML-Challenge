@@ -30,7 +30,7 @@ import cache
 import pruner
 import siblings
 from blocking import BLOCKER_COLS, block_country, load_country
-from features import compute_features, FEATURE_NAMES, FIELDS
+from features import compute_features, FEATURE_NAMES, FIELDS, GROUPS
 from model import add_block_group_features, add_string_group_features, add_stage2_features, assign_unique, \
     decode_sets, STAGE2_EXTRA
 from paths import WORK_DIR, OUT_DIR
@@ -188,7 +188,9 @@ def run_country(country, models, miss_rate, smoke, rescore, extra_mr=None):
         if km.any():
             F = pd.concat([pfs[g].read_row_group(i).to_pandas() for g in groups], axis=1)
             assert len(F) == len(cands)
-            bad = F[km].isna().any(axis=1).to_numpy()
+            masked = [c for g in groups if g != "base" and (cache.read_meta(paths[g]) or {}).get("mask")
+                      for c in GROUPS[g]["names"]]
+            bad = F.loc[km, masked].isna().any(axis=1).to_numpy() if masked else np.zeros(int(km.sum()), bool)
             if bad.any():  # a masked feature group (append_features --keep-from) did not cover a kept pair
                 sys.exit(f"[{country}] {int(bad.sum())} kept pairs have NaN features: recompute the masked group "
                          f"with a looser --prune setting")
