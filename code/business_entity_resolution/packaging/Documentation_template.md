@@ -295,6 +295,12 @@ is chosen when no candidate is likely) and multi-match S1 in the same way.
 - **Per-country calibration** (an isotonic map per training country on top of the pooled calibrator, cross-fitted):
   −0.00002 on the v9 OOF.
 - **Mean-probability ensemble of v8 and v9** (OOF): 0.9882, the same as v9 alone.
+- **France self-training (pseudo-labels)**, tested with a proxy:
+  - Method: a US-only model scores India; confident India pairs (p ≥ 0.99 as 1, ≤ 0.01 as 0; 3.12M pairs,
+    0.11% wrong) join the training set at weight 0.5; the model retrains and re-scores India.
+  - Result: India 0.9837 → 0.9844 (+0.0007), below the +0.002 bar, so France pseudo-labels were not used.
+- **Uncalibrated France decoding shifts** (±0.5 / +1.0 on France logit(p)): built as leaderboard probes, see
+  submission history.
 - **Exact-duplicate propagation** and **tighter blocking cut-offs** (the pruner does better at every candidate
   budget).
 
