@@ -205,6 +205,10 @@ listed, US 5) plus digit-lookalike typos (6lobal, 8alaji); test France: farmacie
 - CE-lite (kernel amazon-ml-ce-lite, export_celite.py: 1.07M dense-new train pairs + 1.2M kept sample, v9 folds;
   2.30M dense-new test pairs): CE scores for the dense-new pairs -> group CEL (e5s + lite) for v10.
 - Stopping a background chain with TaskStop leaves the inner script running: kill leftover PIDs (ps -ef).
+- **v9 = v8 + dense** (train_pairs_*_1[01], --prune th:0.002:16 --prune-dense, groups C,B,CE,DI, --sib): CV 0.9882
+  (India 0.9880, US 0.9884; v8 0.9845), LOCO US->India 0.9837 / India->US 0.9855 (v8 0.9811 / 0.9837): gate PASS.
+  pair P 0.9980 R 0.9680 (v8 0.9982 / 0.9568); predicted/S1 3.36. train_results_<tag>.json is rewritten by --final
+  (CV only): LOCO is kept in train_results_v9_cvloco.json / restored for v8 from its log.
 
 ### Submission log
 | version | date | model | cands/S1 (Fr / In / US) | pred/S1 (Fr / In / US) | empty % (Fr / In / US) | files | CV | public LB |
