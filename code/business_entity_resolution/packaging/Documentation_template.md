@@ -234,14 +234,16 @@ is chosen when no candidate is likely) and multi-match S1 in the same way.
   including S1 with no candidates.
 - **LOCO:** train on one country, score the other.
 - **Gate:** a change is kept only if CV improves by ≥ 0.0005–0.001 and LOCO is not worse.
-- **CV vs leaderboard:** CV ranked every submitted model in the same order as the public leaderboard. The leaderboard
-  sits 0.0065–0.009 below CV, which we attribute to France.
+- **CV vs leaderboard:** CV ranked every submission correctly, and the leaderboard sat 0.0065–0.009 below CV
+  (0.9753 → 0.966, 0.9788 → 0.971, 0.9815 → 0.974, 0.9845 → 0.978). We attribute the gap to France.
 
 | submission | model | CV (India / US / all) | LOCO US→India / India→US | public LB |
 |---|---|---|---|---|
 | v1 | two-stage, 57 features, 42 cands/S1 | 0.9709 / 0.9794 / 0.9753 | – | 0.966 |
 | v2 | + pruner, groups C, B, siblings | 0.9751 / 0.9824 / 0.9788 | 0.9421 / 0.9676 | 0.971 |
-| v7 | + looser pruner, 4× training S1 | 0.9791 / 0.9839 / 0.9815 | 0.9413 / 0.9678 | 0.974 [confirm] |
+| v7 | + looser pruner, 4× training S1 | 0.9791 / 0.9839 / 0.9815 | 0.9413 / 0.9678 | 0.974 |
+| v7 + France rules (sub_fr_acro) | v7 + sibling / acronym rules | same as v7 | same as v7 | 0.974 (+0.0001) |
+| sub_dec3 (rejected) | v7 + strong decoy penalties at decoding | OOF −0.0031 | – | 0.972 |
 | v8_fr | + cross-encoder + France rules | 0.9832 / 0.9858 / 0.9845 | 0.9811 / 0.9837 * | **0.978** |
 | final | [FINAL] | [FINAL] | [FINAL] | [FINAL] |
 
@@ -262,7 +264,8 @@ is chosen when no candidate is likely) and multi-match S1 in the same way.
 
 **What didn't work** (all measured and rejected by the gates)
 - **Decoy penalties at decoding** (logit penalties by house-number relation, empty candidate address, sibling
-  groups): OOF −0.0008 to −0.0031.
+  groups): OOF −0.0008 to −0.0031. The strongest variant (sub_dec3) scored 0.972 on the public leaderboard, against
+  0.974 for v7.
 - **Per-group thresholds / density correction** (filling empty rows or adding matches where test looks denser than
   train): no OOF gain; it only helps if test differs from train, which cannot be checked.
 - **Learned appended-word vocabulary** (v3, v3b): CV −0.0002 to −0.0003, but LOCO US→India −0.0075 to −0.0080. The

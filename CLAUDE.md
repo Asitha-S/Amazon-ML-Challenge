@@ -198,10 +198,14 @@ listed, US 5) plus digit-lookalike typos (6lobal, 8alaji); test France: farmacie
 | v2 | 2026-09-26 | + pruner th:0.03:8, C+B+A | 5.84 / 5.75 / 5.92 | 2.94 / 3.25 / 3.33 | 6.77 / 6.04 / 5.81 | cp 152 MB, mr 95 MB | 0.9788 | **0.971** |
 | v3b A/B candidate (work/submission_v3b) | 2026-09-26 | v2 + group B v3 (learned appended words) | same as v2 | 3.01 / 3.21 / 3.28 | 6.57 / 6.13 / 5.92 | same sizes | 0.9786 | |
 | v6 candidate (work/submission_v6) | 2026-09-26 | v2 features + pruner th:0.01:12 | 7.50 / 7.56 / 7.31 | 2.98 / 3.29 / 3.35 | 6.67 / 5.94 / 5.79 | cp 189 MB, mr 95 MB | 0.9800 | |
-| v7 candidate (work/submission_v7) | 2026-09-26 | v6 + 300k more S1 per country (seed 1) | 7.62 / 7.50 / 7.28 | 2.98 / 3.29 / 3.35 | 6.70 / 5.94 / 5.77 | cp 188 MB, mr 95 MB | 0.9815* | |
+| v7 (work/submission_v7) | 2026-09-26 | v6 + 300k more S1 per country (seed 1) | 7.62 / 7.50 / 7.28 | 2.98 / 3.29 / 3.35 | 6.70 / 5.94 / 5.77 | cp 188 MB, mr 95 MB | 0.9815* | **0.974** |
+| sub_fr_acro | 2026-09-27 | v7 + France sibling + acronym rules | same as v7 | | | | | 0.974 (+0.0001) |
+| sub_dec3 (rejected) | 2026-09-27 | v7 + strong decoy penalties (decoding) | same as v7 | | | | OOF -0.0031 | 0.972 |
 | v8 candidate (work/submission_v8) | 2026-09-27 | v7 + group CE v2 (e5-small cross-encoder: score, rank, gap, rev_gap) | 7.62 / 7.50 / 7.28 | 3.01 / 3.30 / 3.35 | 6.43 / 5.96 / 5.83 | | 0.9845 | |
 | v8_fr (work/submission_v8_fr) | 2026-09-27 | v8 + France sibling (clean) + acronym rules | same | 2.99 / 3.30 / 3.35 | 6.56 / 5.96 / 5.83 | cp 188 MB, mr 96 MB | 0.9845 | **0.978** |
 
+v7 upload confirmed: 3.2671 matches/S1, 103,791 empty rows (matches work/submission_v7 exactly).
+CV ranked every submission correctly; LB sat 0.0065-0.009 below CV (0.9753->0.966, 0.9788->0.971, 0.9815->0.974, 0.9845->0.978).
 v8_fr = branch `day-3-submission-1` (outputs gzip, models_v8.pkl, logs). v8 LOCO US->India 0.9811 / India->US 0.9837 (v7: 0.9413 / 0.9678); the CE model was trained on both countries, so the
 LOCO gain overstates transfer. House-number decode shift (hn_adjust.py): +0.00000 on the v8 OOF -> rejected.
 
