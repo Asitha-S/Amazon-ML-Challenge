@@ -30,6 +30,9 @@ import pickle
 import sys
 import zipfile
 
+import numpy as np
+import pandas as pd
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 CODE = os.path.dirname(HERE)                      # code/business_entity_resolution
 ROOT = os.path.dirname(os.path.dirname(CODE))     # student_resource
@@ -44,14 +47,30 @@ def sha(path):
     return h.hexdigest()
 
 
-def read_tsv(path):
-    out = {}
+def tsv_keys(path):
+    """Streams a submission TSV -> (set of S1 ids, sorted int64 pair keys (S1 num << 32 | candidate num), n pairs)."""
+    from features import _id_num
+    s1s, keys, buf1, buf2 = set(), [], [], []
+
+    def flush():
+        if buf1:
+            keys.append((_id_num(buf1) << 32) | _id_num(buf2))
+            buf1.clear()
+            buf2.clear()
     with open(path, encoding="utf-8") as f:
         next(f)
         for line in f:
             a, _, b = line.rstrip("\n").partition("\t")
-            out[a] = [x for x in b.split(",") if x]
-    return out
+            s1s.add(a)
+            for x in b.split(","):
+                if x:
+                    buf1.append(a)
+                    buf2.append(x)
+            if len(buf1) >= 2_000_000:
+                flush()
+    flush()
+    k = np.sort(np.concatenate(keys)) if keys else np.zeros(0, np.int64)
+    return s1s, k
 
 
 def main():
@@ -69,36 +88,39 @@ def main():
     out = a.out or os.path.join(work, f"{a.team}_submission.zip")
     mr, cp = os.path.join(sub, "matching_results.tsv"), os.path.join(sub, "candidate_pairs.tsv")
     fail = []
-    # 1. files, S1 rows, subset
-    m, c = read_tsv(mr), read_tsv(cp)
-    if set(m) != set(c):
-        fail.append(f"matching and candidate files list different S1 ({len(m)} vs {len(c)})")
-    viol = sum(len(set(v) - set(c.get(k, ()))) for k, v in m.items())
+    # 1. files, S1 rows, subset (streamed; int64 pair keys)
+    m_s1, mk = tsv_keys(mr)
+    c_s1, ck = tsv_keys(cp)
+    if m_s1 != c_s1:
+        fail.append(f"matching and candidate files list different S1 ({len(m_s1)} vs {len(c_s1)})")
+    pos = np.minimum(np.searchsorted(ck, mk), max(len(ck) - 1, 0))
+    viol = int((ck[pos] != mk).sum()) if len(ck) else len(mk)
     if viol:
         fail.append(f"{viol} matched ids are not candidates")
-    n_cand = sum(len(v) for v in c.values())
-    print(f"[1] {len(m)} S1 rows, {sum(len(v) for v in m.values())} matches, {n_cand} candidates, subset violations {viol}")
+    if len(np.unique(ck)) != len(ck):
+        fail.append("duplicate candidate pairs")
+    print(f"[1] {len(m_s1)} S1 rows, {len(mk)} matches, {len(ck)} candidates, subset violations {viol}")
     # 2. same run: candidates == scored pairs of the rescore with these models
-    import pandas as pd
+    from features import _id_num
     from blocking import load_country
     scored = sorted(glob.glob(os.path.join(work, f"test_scored_*_{a.scored_tag}.parquet")))
     if not scored:
         fail.append(f"no work/test_scored_<country>_{a.scored_tag}.parquet (back them up right after the rescore)")
-    tot = 0
+    sk = []
     for f in scored:
         country = os.path.basename(f)[len("test_scored_"):-len(f"_{a.scored_tag}.parquet")]
         t = pd.read_parquet(f, columns=["s1_idx", "c_idx"])
         s1, s23 = load_country("test", country, ["entity_id"])
-        ids1, ids23 = s1.entity_id.to_numpy(), s23.entity_id.to_numpy()
-        want = set(zip(ids1[t.s1_idx.values], ids23[t.c_idx.values]))
-        have = {(k, x) for k in ids1 for x in c.get(k, ())}
-        tot += len(t)
-        ok = want == have
-        print(f"[2] {country}: scored pairs {len(want)}, candidate pairs {len(have)} -> {'same set' if ok else 'DIFFERENT'}")
-        if not ok:
-            fail.append(f"{country}: candidate pairs differ from the pairs scored with {os.path.basename(models)}")
-    if scored and tot != n_cand:
-        fail.append(f"scored pairs {tot} != candidates {n_cand}")
+        n1, n23 = _id_num(list(s1.entity_id.to_numpy())), _id_num(list(s23.entity_id.to_numpy()))
+        sk.append((n1[t.s1_idx.values] << 32) | n23[t.c_idx.values])
+        print(f"[2] {country}: {len(t)} scored pairs")
+        del s1, s23, t
+    if scored:
+        sk = np.sort(np.concatenate(sk))
+        same = len(sk) == len(ck) and bool(np.array_equal(sk, ck))
+        print(f"[2] scored pairs {len(sk)} vs candidate pairs {len(ck)}: {'same set' if same else 'DIFFERENT'}")
+        if not same:
+            fail.append(f"candidate pairs differ from the pairs scored with {os.path.basename(models)}")
     # 3. France-rule variant keeps the base candidates
     if a.base_sub:
         base_cp = os.path.join(ROOT, a.base_sub, "candidate_pairs.tsv")

@@ -357,5 +357,8 @@ def main():
 
 
 if __name__ == "__main__":
+    if {"-h", "--help"} & set(sys.argv[1:]):  # usage only, no work
+        print(__doc__)
+        sys.exit(0)
     sys.stdout.reconfigure(encoding="utf-8")
     main()
