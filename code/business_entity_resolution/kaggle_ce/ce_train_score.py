@@ -110,7 +110,10 @@ class Job:
         neg_rank = r[r.y == 0].groupby("s1")["u"].rank(method="first")
         keep = (r.y == 1) | (neg_rank.reindex(r.index).fillna(np.inf) <= cap)
         rows = r.i.values[keep.values]
-        return rows[rng.permutation(len(rows))]
+        rows = rows[rng.permutation(len(rows))]
+        if self.a.train_max and len(rows) > self.a.train_max:  # CE-lite: a fixed training budget per model
+            rows = rows[:self.a.train_max]
+        return rows
 
     # ------------------------------------------------------------- model
     def new_model(self):
@@ -297,6 +300,7 @@ def main():
     ap.add_argument("--batch", type=int, default=256)
     ap.add_argument("--lr", type=float, default=2e-5)
     ap.add_argument("--neg-ratio", type=float, default=3.0)
+    ap.add_argument("--train-max", type=int, default=0, help="cap on training pairs per model (0 = all)")
     ap.add_argument("--ckpt-min", type=float, default=30.0)
     ap.add_argument("--smoke", type=int, default=int(os.environ.get("CE_SMOKE", "0")),
                     help="use only this many train S1 (and 5x test pairs) to test every phase quickly")

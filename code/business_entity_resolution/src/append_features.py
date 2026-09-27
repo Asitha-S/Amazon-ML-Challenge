@@ -42,7 +42,8 @@ def pairs_files(split, countries):
             if m and (not countries or m.group(1) in countries):
                 out[f"{m.group(1)}_{m.group(2)}"] = f
         return out
-    return {c: f"{WORK_DIR}/test_cands_{c}.parquet" for c in countries or ("France", "India", "US")}
+    sfx = sys.argv[sys.argv.index("--suffix") + 1] if "--suffix" in sys.argv else ""  # "_d": dense-augmented caches
+    return {c: f"{WORK_DIR}/test_cands_{c}{sfx}.parquet" for c in countries or ("France", "India", "US")}
 
 
 def main():

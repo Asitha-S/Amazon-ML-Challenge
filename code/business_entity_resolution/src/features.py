@@ -751,3 +751,10 @@ def group_dense(A, B, ctx):
 
 
 GROUPS["DENSE"] = dict(names=DENSE_COLS, fields=["entity_id"], fn=group_dense, prep=prep_dense, version=1)
+
+
+# group DI: dense columns written INTO the dense-augmented candidate caches by build_dense.py (no sidecar): they are
+# pruner features (train.py --prune-dense) and model features. train.py reads them from the pairs file, predict.py
+# from the candidate file (test_cands_<country>_d.parquet).
+DENSE_INFILE = ["dense_cos", "dense_rank_fwd", "dense_rank_rev", "is_dense_new", "cand_nonlatin", "en40_rank"]
+GROUPS["DI"] = dict(names=DENSE_INFILE, fields=[], fn=None, infile=True, version=1)

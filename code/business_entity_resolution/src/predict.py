@@ -69,15 +69,16 @@ def _load(country, cols, smoke):
     return s1, s23
 
 
-def ensure_cache(country, smoke, rescore):
-    """Blocking + base features, computed only when the cache is missing or stale."""
-    sfx = "_smoke" if smoke else ""
+def ensure_cache(country, smoke, rescore, cands_suffix=""):
+    """Blocking + base features, computed only when the cache is missing or stale. cands_suffix "_d": the
+    dense-augmented caches of build_dense.py (never built here)."""
+    sfx = ("_smoke" if smoke else "") + cands_suffix
     cands_path = f"{WORK_DIR}/test_cands_{country}{sfx}.parquet"
     feats_path = cache.group_path(cands_path, "base", "test")
     if cache.valid(cands_path):
         log(f"[{country}] cached candidates {cands_path} (hash {cache.code_hash()})")
     else:
-        if rescore:
+        if rescore or cands_suffix:
             sys.exit(f"--rescore: {cands_path} is missing or stale (code hash {cache.code_hash()})")
         t = time.time()
         s1, s23 = _load(country, BLOCKER_COLS, smoke)
@@ -159,8 +160,9 @@ def score_rows(sub, F, models, t23=None):
 
 def run_country(country, models, miss_rate, smoke, rescore, extra_mr=None):
     t0 = time.time()
-    cands_path = ensure_cache(country, smoke, rescore)
-    groups = ["base"] + [g for g in models.get("groups", []) if g != "base"]  # base features always
+    cands_path = ensure_cache(country, smoke, rescore, models.get("cands_suffix", ""))
+    # base features always; "infile" groups (DI) are columns of the candidate file itself
+    groups = ["base"] + [g for g in models.get("groups", []) if g != "base" and not GROUPS[g].get("infile")]
     paths = {g: cache.group_path(cands_path, g, "test") for g in groups}
     versions = models.get("group_versions", {})  # models trained before versioning used v1 groups
     for g, p in paths.items():
@@ -189,7 +191,8 @@ def run_country(country, models, miss_rate, smoke, rescore, extra_mr=None):
         cands = add_block_group_features(pfc.read_row_group(i).to_pandas())
         n_block += len(cands)
         if prune:
-            score = pm.predict(cands[pruner.PRUNE_FEATS].to_numpy(np.float32)) if pm is not None else None
+            score = (pm.predict(cands[models.get("prune_feats", pruner.PRUNE_FEATS)].to_numpy(np.float32))
+                     if pm is not None else None)
             km = pruner.keep_mask(cands, prune, score)
         else:
             km = np.ones(len(cands), dtype=bool)

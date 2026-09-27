@@ -1,7 +1,7 @@
 """Two-stage LightGBM on the cached training pairs (build_pairs.py + append_features.py). Usage:
     python train.py [--cv] [--loco] [--final] [--groups C,B] [--group-version B=3] [--prune SETTING] [--sib] [--tag T]
                     [--pattern GLOB] [--ce2] [--lgb num_leaves=255,min_data_in_leaf=50,learning_rate=0.05]
-                    [--rounds-mult 2]
+                    [--rounds-mult 2] [--prune-dense]
 
 One fold assignment (GroupKFold by S1, 4 folds) is computed once on all pairs and reused everywhere.
   --cv    : stage-1 OOF over the 4 folds; stage 2 trained on OOF p1 (4 folds); isotonic calibration fitted
@@ -16,6 +16,8 @@ One fold assignment (GroupKFold by S1, 4 folds) is computed once on all pairs an
   --sib   : add the stage-2 sibling-support features (siblings.py).
   --ce2   : add the stage-2 cross-encoder collective features (model.STAGE2_CE; needs group CE).
   --lgb / --rounds-mult : override LightGBM parameters of both stages / multiply R1 and R2.
+  --prune-dense : the pruner also uses the dense columns (features.DENSE_INFILE) of the dense-augmented caches
+                  (build_dense.py: train_pairs_<country>_1[01]); models remember prune_feats and cands_suffix "_d".
 Fixed round counts (R1, R2) at lr 0.1 so that every configuration is trained identically.
 Datasets use free_raw_data=True: with False, every Dataset.subset() materialises a fancy-indexed copy of the
 raw matrix (~2 GB per fold here); predictions use the matrix held by Data instead.
@@ -75,10 +77,11 @@ class Data:
     first, on all pairs (light metadata + blocking columns; OOF pruner scores on the global folds), and feature
     columns are then read one at a time for the KEPT rows only (peak RAM ~ kept rows, not all pairs)."""
 
-    def __init__(self, pattern, groups, n_extra_stage2, prune=None, keep_prune_data=False):
+    def __init__(self, pattern, groups, n_extra_stage2, prune=None, keep_prune_data=False, prune_feats=None):
         files = [f for f in sorted(glob.glob(pattern)) if re.search(r"train_pairs_[A-Za-z]+_\d+(_smoke)?\.parquet$", f)]
         self.files = files
         self.feats1 = stage1_features(groups)
+        self.prune_feats = list(prune_feats or pruner.PRUNE_FEATS)
         # 1. light metadata of all pairs. Ids are offset per COUNTRY (not per file), so the same S2/S3 record in
         #    two sample files (seed 0 / seed 1) is the same candidate; the S1 samples of the files are disjoint.
         ys, s1s, cands, ccodes, locs, tabs, sizes = [], [], [], [], [], [], []
@@ -115,15 +118,15 @@ class Data:
         self.prune_fit = None
         if prune:
             if prune.startswith("cfg:"):
-                B = pd.concat([pq.read_table(f, columns=pruner.PRUNE_FEATS).to_pandas() for f in files], ignore_index=True)
+                B = pd.concat([pq.read_table(f, columns=self.prune_feats).to_pandas() for f in files], ignore_index=True)
                 B["s1_idx"] = s1
                 keep = pruner.keep_mask(B, prune, None)
                 del B
             else:
-                Xp = np.empty((n, len(pruner.PRUNE_FEATS)), dtype=np.float32)
+                Xp = np.empty((n, len(self.prune_feats)), dtype=np.float32)
                 o = 0
                 for f, m in zip(files, sizes):
-                    for j, c in enumerate(pruner.PRUNE_FEATS):
+                    for j, c in enumerate(self.prune_feats):
                         Xp[o:o + m, j] = pq.read_table(f, columns=[c])[c].to_numpy()
                     o += m
                 dsp = lgb.Dataset(Xp, y, free_raw_data=True).construct()
@@ -154,8 +157,9 @@ class Data:
         for fi, f in enumerate(files):
             lo, hi = np.searchsorted(kept, [starts[fi], starts[fi + 1]])
             idx = kept[lo:hi] - starts[fi]
-            srcs = [(f, base_cols, None)] + [(cache.group_path(f, g, "train"), GROUPS[g]["names"],
-                                                GROUPS[g].get("version", 1)) for g in groups]
+            srcs = [(f, base_cols, None)] + [(f, GROUPS[g]["names"], None) if GROUPS[g].get("infile") else
+                                             (cache.group_path(f, g, "train"), GROUPS[g]["names"], GROUPS[g].get("version", 1))
+                                             for g in groups]
             for path, cols, ver in srcs:
                 ok = cache.valid(path, rows=sizes[fi]) if ver is None else cache.group_valid(path, sizes[fi], ver)
                 assert ok, f"{path} missing, stale or wrong group version: run append_features.py"
@@ -283,7 +287,10 @@ def main():
         CE2 = True
         n_extra += len(STAGE2_CE)
     t0 = time.time()
-    D = Data(opt("--pattern", DEFAULT_PATTERN), groups, n_extra, prune, keep_prune_data="--final" in args)
+    from features import DENSE_INFILE
+    prune_feats = pruner.PRUNE_FEATS + DENSE_INFILE if "--prune-dense" in args else pruner.PRUNE_FEATS
+    D = Data(opt("--pattern", DEFAULT_PATTERN), groups, n_extra, prune, keep_prune_data="--final" in args,
+             prune_feats=prune_feats)
     mem("after loading")
     log(f"pairs {len(D.y)}, positives {int(D.y.sum())}, sampled S1 {len(D.s1_tab)}, stage-1 features {len(D.feats1)}, "
         f"groups {groups}, prune {prune}, sib {sib is not None} ({time.time() - t0:.0f}s)")
@@ -340,7 +347,8 @@ def main():
         out = f"{WORK_DIR}/models_{tag}.pkl"
         with open(out, "wb") as f:
             pickle.dump({"m1": m1, "m2": m2, "cal": cal, "feats1": D.feats1, "feats2": feats2, "groups": groups,
-                         "group_versions": {g: GROUPS[g].get("version", 1) for g in groups}, "prune": prune, "pruner": prune_model, "sib": sib is not None, "ce2": CE2, "params": dict(PARAMS),
+                         "group_versions": {g: GROUPS[g].get("version", 1) for g in groups}, "prune": prune, "pruner": prune_model, "prune_feats": D.prune_feats, "sib": sib is not None, "ce2": CE2,
+                         "params": dict(PARAMS), "cands_suffix": "_d" if "--prune-dense" in args or "DI" in groups else "",
                          "rounds": (R1, R2), "cv": results.get("cv")}, f)
         log(f"saved {out}")
     with open(f"{WORK_DIR}/train_results_{tag}.json", "w") as f:
