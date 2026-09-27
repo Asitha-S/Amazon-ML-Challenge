@@ -86,7 +86,7 @@ class Data:
         self.prune_feats = list(prune_feats or pruner.PRUNE_FEATS)
         # 1. light metadata of all pairs. Ids are offset per COUNTRY (not per file), so the same S2/S3 record in
         #    two sample files (seed 0 / seed 1) is the same candidate; the S1 samples of the files are disjoint.
-        ys, s1s, cands, ccodes, locs, tabs, sizes = [], [], [], [], [], [], []
+        ys, s1s, cands, ccodes, locs, tabs, sizes, ws = [], [], [], [], [], [], [], []
         countries = sorted({re.search(r"train_pairs_([A-Za-z]+)_", os.path.basename(f)).group(1) for f in files})
         for f in files:
             assert cache.valid(f), f"{f} is stale for code hash {cache.code_hash()}"
@@ -95,6 +95,9 @@ class Data:
             off1, off23 = ci * 10_000_000, ci * 100_000_000
             t = pq.read_table(f, columns=["label", "s1_idx", "c_idx"])
             m = t.num_rows
+            # pseudo-labelled files (build_frpl.py) carry a sample weight; real training pairs weigh 1
+            ws.append(pq.read_table(f, columns=["pl_weight"])["pl_weight"].to_numpy().astype(np.float32)
+                      if "pl_weight" in pq.ParquetFile(f).schema_arrow.names else np.ones(m, dtype=np.float32))
             loc = np.stack([t["s1_idx"].to_numpy(), t["c_idx"].to_numpy()], axis=1).astype(np.int32)
             ys.append(t["label"].to_numpy().astype(np.int8))
             s1s.append(loc[:, 0].astype(np.int64) + off1)
@@ -148,6 +151,8 @@ class Data:
         kept = np.flatnonzero(keep)
         self.n_all, self.y_all_pos = n, int(y.sum())
         self.y, self.s1, self.fold = y[kept], s1[kept], fold[kept]
+        self.w = np.concatenate(ws)[kept]
+        self.has_pl = bool((self.w != 1).any())
         self.cand = np.concatenate(cands)[kept]
         self.ctry = np.asarray(countries, dtype=object)[np.concatenate(ccodes)[kept]]
         self.local = np.concatenate(locs)[kept]
@@ -300,10 +305,15 @@ def main():
         f"groups {groups}, prune {prune}, sib {sib is not None} ({time.time() - t0:.0f}s)")
     rows_all = D.rows
     results = {}
+    W = D.w if D.has_pl else None  # sample weights only when pseudo-labelled pairs are present
+    rows_cal = rows_all[D.w[rows_all] == 1] if D.has_pl else rows_all  # calibration on true labels only
+    if D.has_pl:
+        log(f"pseudo-labelled pairs: {int((D.w != 1).sum())} (weight {float(D.w[D.w != 1].mean()):.2f}); "
+            f"calibration on {len(rows_cal)} true-label pairs")
     if "--cv" in args or "--final" in args:
-        p1, p2 = oof_two_stage(D, rows_all, sib, "cv")
+        p1, p2 = oof_two_stage(D, rows_all, sib, "cv", w=W)
         cv_p1, cv_p2 = p1, p2
-        p = calibrate_oof(D, rows_all, p2)
+        p = calibrate_oof(D, rows_cal, p2)
         results["cv"] = evaluate(D, rows_all, p, f"CV {tag}")
         results["cv_mr002"] = evaluate(D, rows_all, p, f"CV {tag}, miss_rate 0.02", miss_rate=0.02)
         pd.DataFrame({"s1": D.s1[rows_all], "cand": D.cand[rows_all], "s1_idx": D.local[rows_all, 0],
@@ -358,14 +368,14 @@ def main():
     if "--final" in args:
         # cv_p1 / cv_p2 are the CV OOF predictions over rows_all
         k1 = len(D.feats1)
-        ds1 = lgb.Dataset(D.X[:, :k1], D.y, free_raw_data=True, params={"max_bin": PARAMS["max_bin"]}).construct()
+        ds1 = lgb.Dataset(D.X[:, :k1], D.y, weight=W, free_raw_data=True, params={"max_bin": PARAMS["max_bin"]}).construct()
         m1 = train_rows(ds1, rows_all, R1)
         del ds1
         fill_stage2(D, rows_all, cv_p1[rows_all], sib)
-        ds2 = lgb.Dataset(D.X, D.y, free_raw_data=True, params={"max_bin": PARAMS["max_bin"]}).construct()
+        ds2 = lgb.Dataset(D.X, D.y, weight=W, free_raw_data=True, params={"max_bin": PARAMS["max_bin"]}).construct()
         m2 = train_rows(ds2, rows_all, R2)
         del ds2
-        cal = IsotonicRegression(out_of_bounds="clip", y_min=0.0, y_max=1.0).fit(cv_p2[rows_all], D.y[rows_all])
+        cal = IsotonicRegression(out_of_bounds="clip", y_min=0.0, y_max=1.0).fit(cv_p2[rows_cal], D.y[rows_cal])
         prune_model = None
         if prune and not prune.startswith("cfg:"):
             prune_model = pruner.fit(*D.prune_fit)  # all training pairs (not only the kept ones)
