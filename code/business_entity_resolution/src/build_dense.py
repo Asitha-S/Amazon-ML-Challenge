@@ -10,7 +10,7 @@ New pairs get: hit_* = 0, sc_* = TF-IDF cosines (blocking.build_matrices), rev1/
 cosines: copied from the blocking pairs of that candidate, else computed), base features (features.compute_features)
 and, on train, labels from the ground truth. rk_* and the block-group features are recomputed over the union.
 Every row gets the dense columns (DENSE_INFILE): dense_cos (dense pair cosine, else the kept-pair cosine, else NaN),
-dense_rank_fwd (11 = not in top-10; 51 for the non-Latin pass), dense_rank_rev (4 / 51), is_dense_new,
+dense_rank_fwd / dense_rank_rev (best rank in any dense pass; 51 = not found), is_dense_new,
 cand_nonlatin (candidate name without a Latin letter), en40_rank (41 = not found)."""
 import os
 import sys
@@ -111,15 +111,14 @@ def main():
     src23 = s23.src.to_numpy().astype(np.int8)
     # ---- extra pairs
     D = dense_tables(split, num1, num23)
-    sel_d = ((D.rf >= 1) & (D.rf <= np.where(D.nlpass, K2, K))) | ((D.rr >= 1) & (D.rr <= np.where(D.nlpass, R2, R)))
-    D = D[sel_d.values]
-    dkey = D.s1_idx.values.astype(np.int64) * n23 + D.c_idx.values
+    sel_d = (((D.rf >= 1) & (D.rf <= np.where(D.nlpass, K2, K))) | ((D.rr >= 1) & (D.rr <= np.where(D.nlpass, R2, R)))).values
+    dkey = D.s1_idx.values.astype(np.int64) * n23 + D.c_idx.values  # ALL dense pairs: rank features of any pair
     # per pair: dense cos, best fwd / rev rank (non-Latin pass ranks > 10 / > 3 by construction)
     dd = pd.DataFrame({"key": dkey, "cos": D.cos.values, "rf": np.where(D.rf.values > 0, D.rf.values, 999),
                        "rr": np.where(D.rr.values > 0, D.rr.values, 999)}).groupby("key").agg(
         cos=("cos", "max"), rf=("rf", "min"), rr=("rr", "min"))
     dk = dd.index.values
-    extra_keys = [dk]
+    extra_keys = [np.unique(dkey[sel_d])]  # new candidates: only the pairs within the cut-offs
     en = None
     if R3:
         en = pd.read_parquet(f"{WORK_DIR}/empty_name40_{split}_{country}.parquet")
@@ -193,7 +192,7 @@ def main():
         khit = kk[pk] == key
         df["dense_cos"] = np.where(hit, dd.cos.values[pos], np.where(khit, kcos[pk], np.nan)).astype(np.float32)
         rf, rr = dd.rf.values[pos], dd.rr.values[pos]
-        big_f, big_r = (51, 51) if (K2 or R2) else (11, 4)
+        big_f, big_r = 51, 51  # not in any dense top-k (same value in every file)
         df["dense_rank_fwd"] = np.where(hit & (rf < 999), rf, big_f).astype(np.float32)
         df["dense_rank_rev"] = np.where(hit & (rr < 999), rr, big_r).astype(np.float32)
         df["is_dense_new"] = np.float32(is_new)

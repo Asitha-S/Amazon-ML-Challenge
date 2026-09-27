@@ -1,0 +1,141 @@
+"""Build the final submission zip in the required layout from ONE submission folder, and check that the candidate
+file and the model files come from the same run.
+
+Usage (from student_resource/):
+    python code/business_entity_resolution/packaging/make_zip.py --sub work/submission_v9_fr --models work/models_v9.pkl
+        --scored-tag v9 --team <team_name> [--base-sub work/submission_v9] [--out work/<team>_submission.zip]
+
+Layout written:
+    <team>_submission.zip
+    |-- output/matching_results.tsv, output/candidate_pairs.tsv      (from --sub)
+    |-- code/business_entity_resolution/
+    |     |-- src/ (all .py of src/ and tests/, kaggle_ce/ -> src/kaggle_ce/, analysis/ -> src/analysis/)
+    |     |-- models/<models file>, models/MANIFEST.json
+    |     |-- README.md, requirements.txt, kaggle_requirements.txt   (from packaging/)
+    `-- Documentation_template.md                                   (from packaging/)
+
+Checks (the zip is not written if one fails):
+  1. both TSVs exist, same S1 rows, every matched id is also a candidate of that S1 (subset);
+  2. same run: the candidate pairs are exactly the pairs scored by the rescore that used --models, i.e. the rows of
+     work/test_scored_<country>_<scored-tag>.parquet (saved right after that rescore), per country and in total;
+  3. France-rule variants (--base-sub): candidate_pairs.tsv is byte-identical to the base submission's;
+  4. the models file loads and records the pruning setting / groups printed in MANIFEST.json.
+"""
+import argparse
+import glob
+import hashlib
+import json
+import os
+import pickle
+import sys
+import zipfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CODE = os.path.dirname(HERE)                      # code/business_entity_resolution
+ROOT = os.path.dirname(os.path.dirname(CODE))     # student_resource
+sys.path.insert(0, os.path.join(CODE, "src"))
+
+
+def sha(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def read_tsv(path):
+    out = {}
+    with open(path, encoding="utf-8") as f:
+        next(f)
+        for line in f:
+            a, _, b = line.rstrip("\n").partition("\t")
+            out[a] = [x for x in b.split(",") if x]
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--sub", required=True)
+    ap.add_argument("--models", required=True)
+    ap.add_argument("--scored-tag", required=True)
+    ap.add_argument("--team", required=True)
+    ap.add_argument("--base-sub", default=None)
+    ap.add_argument("--out", default=None)
+    a = ap.parse_args()
+    sub = os.path.join(ROOT, a.sub) if not os.path.isabs(a.sub) else a.sub
+    models = os.path.join(ROOT, a.models) if not os.path.isabs(a.models) else a.models
+    work = os.path.join(ROOT, "work")
+    out = a.out or os.path.join(work, f"{a.team}_submission.zip")
+    mr, cp = os.path.join(sub, "matching_results.tsv"), os.path.join(sub, "candidate_pairs.tsv")
+    fail = []
+    # 1. files, S1 rows, subset
+    m, c = read_tsv(mr), read_tsv(cp)
+    if set(m) != set(c):
+        fail.append(f"matching and candidate files list different S1 ({len(m)} vs {len(c)})")
+    viol = sum(len(set(v) - set(c.get(k, ()))) for k, v in m.items())
+    if viol:
+        fail.append(f"{viol} matched ids are not candidates")
+    n_cand = sum(len(v) for v in c.values())
+    print(f"[1] {len(m)} S1 rows, {sum(len(v) for v in m.values())} matches, {n_cand} candidates, subset violations {viol}")
+    # 2. same run: candidates == scored pairs of the rescore with these models
+    import pandas as pd
+    from blocking import load_country
+    scored = sorted(glob.glob(os.path.join(work, f"test_scored_*_{a.scored_tag}.parquet")))
+    if not scored:
+        fail.append(f"no work/test_scored_<country>_{a.scored_tag}.parquet (back them up right after the rescore)")
+    tot = 0
+    for f in scored:
+        country = os.path.basename(f)[len("test_scored_"):-len(f"_{a.scored_tag}.parquet")]
+        t = pd.read_parquet(f, columns=["s1_idx", "c_idx"])
+        s1, s23 = load_country("test", country, ["entity_id"])
+        ids1, ids23 = s1.entity_id.to_numpy(), s23.entity_id.to_numpy()
+        want = set(zip(ids1[t.s1_idx.values], ids23[t.c_idx.values]))
+        have = {(k, x) for k in ids1 for x in c.get(k, ())}
+        tot += len(t)
+        ok = want == have
+        print(f"[2] {country}: scored pairs {len(want)}, candidate pairs {len(have)} -> {'same set' if ok else 'DIFFERENT'}")
+        if not ok:
+            fail.append(f"{country}: candidate pairs differ from the pairs scored with {os.path.basename(models)}")
+    if scored and tot != n_cand:
+        fail.append(f"scored pairs {tot} != candidates {n_cand}")
+    # 3. France-rule variant keeps the base candidates
+    if a.base_sub:
+        base_cp = os.path.join(ROOT, a.base_sub, "candidate_pairs.tsv")
+        same = sha(base_cp) == sha(cp)
+        print(f"[3] candidate_pairs.tsv identical to {a.base_sub}: {same}")
+        if not same:
+            fail.append("candidate_pairs.tsv differs from the base submission's")
+    # 4. models
+    with open(models, "rb") as f:
+        M = pickle.load(f)
+    manifest = dict(models=os.path.basename(models), sha256=sha(models), prune=M.get("prune"), groups=M.get("groups"),
+                    group_versions=M.get("group_versions"), sib=M.get("sib"), ce2=M.get("ce2"),
+                    prune_feats=M.get("prune_feats"), cands_suffix=M.get("cands_suffix", ""), cv=M.get("cv"),
+                    submission=a.sub, candidate_sha256=sha(cp), matching_sha256=sha(mr))
+    print(f"[4] models: prune {manifest['prune']}, groups {manifest['groups']}, sib {manifest['sib']}")
+    if fail:
+        print("NOT WRITTEN:\n  " + "\n  ".join(fail))
+        sys.exit(1)
+    # write the zip
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+        z.write(mr, "output/matching_results.tsv")
+        z.write(cp, "output/candidate_pairs.tsv")
+        base = "code/business_entity_resolution"
+        for sub_dir, dst in (("src", "src"), ("kaggle_ce", "src/kaggle_ce"), ("analysis", "src/analysis")):
+            for p in sorted(glob.glob(os.path.join(CODE, sub_dir, "**", "*.py"), recursive=True)):
+                if "__pycache__" in p:
+                    continue
+                z.write(p, f"{base}/{dst}/{os.path.relpath(p, os.path.join(CODE, sub_dir)).replace(os.sep, '/')}")
+        z.write(models, f"{base}/models/{os.path.basename(models)}")
+        z.writestr(f"{base}/models/MANIFEST.json", json.dumps(manifest, indent=1, default=str))
+        for f, dst in (("README.md", f"{base}/README.md"), ("requirements.txt", f"{base}/requirements.txt"),
+                       ("kaggle_requirements.txt", f"{base}/kaggle_requirements.txt"),
+                       ("Documentation_template.md", "Documentation_template.md")):
+            z.write(os.path.join(HERE, f), dst)
+    print(f"wrote {out} ({os.path.getsize(out) / 1e6:.0f} MB)")
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    main()

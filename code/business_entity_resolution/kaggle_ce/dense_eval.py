@@ -19,6 +19,7 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))  # zip layout: src/kaggle_ce/
 from features import _id_num  # noqa: E402
 from paths import DATA_DIR, WORK_DIR  # noqa: E402
 

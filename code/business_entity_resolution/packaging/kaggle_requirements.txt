@@ -1,0 +1,13 @@
+# GPU steps (kaggle_ce/ce_train_score.py, kaggle_ce/dense_retrieve.py) run as Kaggle script kernels on the standard
+# Kaggle Python image (Python 3.12.13, 2 x Tesla T4, internet on to download the model weights). Versions as
+# printed by that image on 2026-09-27; nothing extra is pip-installed.
+torch==2.10.0
+transformers==5.0.0
+huggingface_hub==1.11.0
+tokenizers==0.22.2
+numpy==2.0.2
+pandas==2.3.3
+pyarrow==24.0.0
+scikit-learn==1.6.1
+# model weights (downloaded from the Hugging Face hub at run time):
+#   intfloat/multilingual-e5-small  (MIT, 117.7M parameters)

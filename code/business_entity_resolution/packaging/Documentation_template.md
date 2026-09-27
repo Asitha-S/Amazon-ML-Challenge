@@ -1,0 +1,318 @@
+# ML Challenge 2026: Business Entity Resolution Solution
+
+**Team Name:** [TEAM NAME]
+**Team Members:** [MEMBERS]
+**Submission Date:** 2026-09-27
+
+Final numbers marked **[FINAL]** are filled in from the last validated run.
+
+---
+
+## 1. Executive Summary
+
+The pipeline has five stages:
+1. **Normalisation:** a country-aware normaliser with Indic transliteration, aliases, legal forms, and address
+   tables for India, the US and France.
+2. **Blocking:** bidirectional TF-IDF blocking per country, plus a dense bi-encoder retrieval channel.
+3. **Pruning:** a LightGBM pruner that keeps about 7–9 candidates per S1.
+4. **Scoring:** a two-stage LightGBM matcher over 57 pair features and a fine-tuned multilingual cross-encoder
+   (e5-small, MIT licence), with isotonic calibration.
+5. **Decoding:** an exact expected-F0.5 decoder per S1 that enforces the "each S2/S3 record has at most one owner"
+   rule.
+
+Every change had to pass two gates before it was kept: 4-fold CV on 800k training S1, and leave-one-country-out
+(LOCO), our stand-in for France, which has no labels. Public leaderboard: 0.966 → 0.971 → 0.974 → 0.978 →
+**[FINAL]**.
+
+---
+
+## 2. Methodology
+
+### 2.1 Problem Analysis (EDA)
+
+**Scale and structure**
+- Train: S1 2.21M, S2 5.03M, S3 5.29M. Test: S1 1.73M (India 810k, US 663k, France 259k), S2+S3 9.97M.
+- **One-owner rule:** every S2/S3 record matches at most one S1 (verified on all train links). The decoder enforces
+  it: one S1 per candidate.
+- **Zero cross-country links**, so blocking and retrieval run per country. Country itself is never a model feature,
+  and the code treats it as an open set; France appears only in test.
+- Mean 3.46 matches per S1; 5.6% of S1 are singletons (an empty prediction scores 1.0 on them). About 26% of S2/S3
+  records are unmatched distractors.
+
+**Noise operators** (measured on train links; full table in `work/noise_operators.md`)
+- **India addresses:** truncated (S2 53%, S3 35%), components reordered (~30%), house number changed (20%), extra
+  number added (15%), "H.no / # / Door No" prefixes (11%), state in native script (22%), state abbreviated in S3
+  (64%).
+- **India names:** in native scripts in 23% of S2 and 13% of S3 records (9 scripts); S1 is always Latin.
+- **US addresses:** street words abbreviated (44%), S2 upper-case (88%), S3 spells out the state (90%). About 4–5% of
+  addresses are empty everywhere.
+- **Names:** legal suffix dropped (19–25%) or moved (9–14%), a core token dropped (9–19%), a word appended (9–12%;
+  center / services / service / partners make up 71% of these), honorific added (India only, 8%), domain style
+  (`.com`, 4–5%).
+- **Aliases (S3 only, 3–4%):** "<pseudo-word> dba | aka | t/a | trading as | formerly known as | fka | née <real
+  name>". The pseudo-words come from a small set of word parts, and the same generator replaces 1–3% of whole names.
+- **Distractor-only vocabulary:** tokens that occur only in unmatched S2/S3 records (US "midtown", "northside";
+  India transliterated shop words). They are learned without labels per split and country, and used as a feature,
+  not a rule.
+
+### 2.2 Solution Strategy
+
+**Approach type:** blocking plus a learned matcher. The hybrid adds sparse (TF-IDF) and dense (bi-encoder)
+candidate generation, a cross-encoder feature, and a set decoder.
+
+**Core innovations:**
+1. **Bidirectional blocking over the full index:** every S2/S3 record also queries all S1 of its country (reverse
+   direction). This finds links that forward top-k misses for generic or truncated S1 names.
+2. **A learned pruner with the dense signals** keeps about 7–9 candidates per S1 at over 99% retention of blocked
+   positives. `candidate_pairs.tsv` is exactly this pruned set.
+3. **An exact expected-F0.5 decoder per S1** (Poisson-binomial expectation over the calibrated probabilities),
+   combined with the one-owner rule.
+4. **A validation discipline built for an unseen country:** CV plus LOCO gates; unsupervised, per-split vocabularies;
+   no country feature.
+
+Architecture:
+
+```
+raw TSV --prep/normalise--> records (name_core, aliases, legal suffix, phonetic keys, addr_full, house number, admin area)
+   |                                                   |
+   | TF-IDF (full / name / addr), per country          | e5-small bi-encoder (Kaggle GPU), per country
+   v                                                   v
+ reverse top-3 (S2/S3 -> all S1) + forward top-30   dense top-5 forward + top-1 reverse [+ non-Latin rank-50 pass]
+ + addr top-1/5 + name top-1 within state/region     |
+   \___________________ union ______________________/
+                        |
+          pruner (50-tree LightGBM on blocking + dense signals)  -> candidate_pairs.tsv
+                        |
+   57 pair features + groups C (address containment, house numbers, phonetic, alias/domain/distractor flags),
+   B (typed difference tokens), CE (cross-encoder score, rank, gaps), DI (dense cosine, ranks)
+                        |
+   stage 1 LightGBM -> stage 2 LightGBM (+ p1 group stats, sibling support) -> isotonic calibration
+                        |
+   one S1 per candidate -> expected-F0.5 set per S1 -> France sibling / acronym rules -> matching_results.tsv
+```
+
+---
+
+## 3. Candidate Generation (Blocking)
+
+**Normalisation** (`normalize.py`, `translit.py`)
+- Rule-based Indic → Latin transliteration for 9 scripts, plus a dictionary of 541 token mappings learned from train
+  links.
+- Alias extraction, ID tags, `.com` handling, digit lookalikes (0/1/5), honorifics, and legal-suffix typos (Jaro–
+  Winkler ≥ 0.90).
+- Country-aware address abbreviation tables: US and Indian states; French regions and departments; house number and
+  extra numbers; directionals.
+- Two phonetic keys for names.
+
+**Sparse blocking** (`blocking.py`, per country)
+- Three TF-IDF vectorisers: full (name + phonetic keys + address), name, address. Sublinear tf, max_df 0.005. They are
+  implemented in pyarrow/numpy and are identical to sklearn's `TfidfVectorizer`.
+- **Reverse:** every S2/S3 record queries its top-3 S1 by full text and top-1 by address, over all S1 of the country.
+- **Forward:** every S1 queries its top-30 S2/S3 by full text and top-5 by address.
+- **Name within area:** name top-1 within the same state (France: region).
+- The mix came from a greedy search over blockers. Each blocker had to add ≥ 0.3% recall per 5 candidates per S1,
+  averaged over India and US, and the result was confirmed on an independent sample. Blockers that failed the rule
+  (house-number keys, phonetic + city keys, forward name) are left out.
+
+**Dense channel** (`kaggle_ce/dense_retrieve.py`)
+- `intfloat/multilingual-e5-small` bi-encoder: "query: name | address" for S1, "passage: name | address" for S2/S3.
+- max_len 64, fp16, mean pooling, L2-normalised; exact top-k by GPU matrix product.
+- Forward top-10 per S1 and reverse top-3 per S2/S3 record over all S1 of the country. 84.6 min on 2 × T4.
+- Kept as candidates: forward ≤ 5 or reverse ≤ 1 [FINAL: non-Latin rank-50 pass].
+
+**Measured recall and size** (train, 800k sampled S1, exact candidate lists)
+
+| stage | cands/S1 India | cands/S1 US | recall India | recall US |
+|---|---|---|---|---|
+| sparse blocking (CONFIG) | 39.8 | 40.5 | 0.9760 | 0.9833 |
+| + dense (fwd ≤ 5, rev ≤ 1) | +1.65 | +1.03 | **0.9863** | **0.9908** |
+| + dense (fwd ≤ 10, rev ≤ 3), for reference | +12.7 | +11.0 | 0.9884 | 0.9920 |
+| after pruner [FINAL] | [FINAL] | [FINAL] | [FINAL] | [FINAL] |
+
+Dense recovers:
+- **India:** 54% of the blocking misses whose names share no token (transliteration) and 77% of those whose names
+  and addresses overlap but were lost to top-k cut-offs.
+- **US:** 77% and 96% of the same two groups.
+- It recovers few misses with an empty address (11% India, 20% US).
+
+**Candidate pairs generated (test):** v8, sparse only: 12.88M pairs after pruning (France 7.62, India 7.50, US
+7.28 per S1) from 74.5M blocked pairs. Final: [FINAL].
+
+**How true matches were not lost:**
+- The blocker mix was chosen on recall (no blocker was removed if it met the marginal rule).
+- The pruner is trained out-of-fold, and its threshold was chosen on the final F0.5 (th:0.01:12 kept 99.25% of
+  blocked positives on train). Only 3 of the 1.73M test S1 have no candidate at all.
+
+---
+
+## 4. Matching Model
+
+### Features
+
+**Name (57 base pair features in total, `features.py`):**
+- Jaro–Winkler, ratio, token-set and token-sort ratio, partial ratio, Levenshtein, Jaccard and overlap.
+- Token counts and differences, first-token equality, acronym match, number conflicts, prefix length, substring
+  match.
+- Legal-suffix presence, equality and conflict; phonetic-key ratios.
+
+**Address:**
+- Presence, token-set ratio, Jaccard and overlap, Levenshtein ratio.
+- House number equal / conflict / ratio, number Jaccard and conflicts.
+- State or region equality and conflict, street ratio and equality, city-token overlap.
+
+**Blocking signals:** TF-IDF cosines and ranks (full, name, address); the candidate's reverse top-1 and top-2
+cosines; hit flags per blocker; group gaps; number of candidates.
+
+**Group C:**
+- Address containment both ways.
+- House-number digits equal / contained / one edit apart.
+- Best phonetic ratio.
+- Alias and domain flags.
+- The unsupervised distractor-token flag and the pseudo-word flag, both learned per split and country without
+  labels.
+
+**Group B:** difference tokens by type, for each side (generic appended words, numbers, legal forms, pseudo-words,
+other), plus address difference counts.
+
+**Group CE:** the cross-encoder probability, its rank among the S1's candidates, the gap to the S1's best, and the
+gap to the candidate's best over its S1s.
+
+**Group DI:** dense cosine, dense forward and reverse ranks, is-dense-new, a non-Latin-name flag [FINAL].
+
+**Stage 2 (collective):**
+- The stage-1 probability p1, and its max, gap, rank, sum and counts above 0.5 and 0.9 within the S1.
+- **Sibling support:** similarity of this candidate to the S1's other likely matches (p1 ≥ 0.7): best name
+  similarity, address containment, same house number, source differs.
+
+### Cross-encoder (`kaggle_ce/ce_train_score.py`)
+- **Model:** `intfloat/multilingual-e5-small` (MIT licence, 117.7M parameters), fine-tuned as a sequence-pair
+  classifier on "name | address" for each side. max_len 96, fp16, batch 256, 1 epoch at lr 2e-5, negatives sampled
+  3:1 per S1.
+- **Out-of-fold protocol:** the CV folds (GroupKFold by S1) are split into halves {0,1} and {2,3}. Model A trains on
+  {0,1} and scores {2,3}; model B does the reverse. So every train score is out-of-fold for the S1 it belongs to.
+  Test is scored with the mean of A and B.
+- OOF AUC 0.9988; 4.82 h on 2 × T4 (Kaggle).
+- The final model is the LightGBM stack. Both neural models are MIT-licensed and far below the 8B-parameter limit.
+
+### Model type
+
+**Two-stage LightGBM** (binary; num_leaves 127, lr 0.1, 750 + 100 rounds, feature and bagging fractions 0.8).
+Stage 2 is trained on out-of-fold stage-1 predictions, and the final stage-2 probability goes through isotonic
+calibration fitted out-of-fold. Stage-2 gain for v8: p1 71.7%, ce_score 26.9%.
+
+### Threshold selection method
+
+There is no global threshold.
+1. **One owner:** each S2/S3 record keeps only its highest-probability S1.
+2. **Set per S1:** for each S1, the decoder picks the top-k candidates that maximise the *expected* F0.5 under the
+   calibrated probabilities, using the exact Poisson-binomial distribution of the number of true matches.
+   Candidates below 1e-3 are ignored.
+
+This is optimal for the macro-F0.5 metric when the probabilities are calibrated. It handles singletons (an empty set
+is chosen when no candidate is likely) and multi-match S1 in the same way.
+
+### France (no training data)
+- **Country is never a feature,** and all vocabularies are learned without labels per split and country. France
+  therefore gets its own distractor list, pseudo-word endings and region tables.
+- **LOCO as the proxy:** train on one country, score the other, and reject any change that makes either direction
+  worse (§5).
+- **French address and name handling:** French region and department tables, French legal forms (SARL, SAS, EURL,
+  SCI…), and a region-level name blocker.
+- **Two decoding-only France rules:**
+  - **Sibling conflict:** the two names carry different organisation-type words from an unsupervised France
+    vocabulary, but share the rest ("Amicale X" vs "Club X").
+  - **Acronym conflict.**
+  - Each has a gate on how many matches it may remove. Together they removed 0.6% of France matches in v8
+    (4,389 removed, 34 added).
+
+---
+
+## 5. Results & Error Analysis
+
+**Validation discipline**
+- **CV:** 4-fold GroupKFold by S1 over 800k sampled train S1 (400k India, 400k US), macro-F0.5 over all sampled S1,
+  including S1 with no candidates.
+- **LOCO:** train on one country, score the other.
+- **Gate:** a change is kept only if CV improves by ≥ 0.0005–0.001 and LOCO is not worse.
+- **CV vs leaderboard:** CV ranked every submitted model in the same order as the public leaderboard. The leaderboard
+  sits 0.0065–0.009 below CV, which we attribute to France.
+
+| submission | model | CV (India / US / all) | LOCO US→India / India→US | public LB |
+|---|---|---|---|---|
+| v1 | two-stage, 57 features, 42 cands/S1 | 0.9709 / 0.9794 / 0.9753 | – | 0.966 |
+| v2 | + pruner, groups C, B, siblings | 0.9751 / 0.9824 / 0.9788 | 0.9421 / 0.9676 | 0.971 |
+| v7 | + looser pruner, 4× training S1 | 0.9791 / 0.9839 / 0.9815 | 0.9413 / 0.9678 | 0.974 [confirm] |
+| v8_fr | + cross-encoder + France rules | 0.9832 / 0.9858 / 0.9845 | 0.9811 / 0.9837 * | **0.978** |
+| final | [FINAL] | [FINAL] | [FINAL] | [FINAL] |
+
+\* The cross-encoder was trained on both countries, so LOCO with the CE feature overstates transfer to France.
+
+- **F0.5 (macro), best validation:** [FINAL] (v8: 0.9845).
+- **Common false positives:**
+  - sibling businesses at the same address (same base name, different organisation type or branch);
+  - generic names ("Sharma Traders") with truncated addresses;
+  - distractor records built from a matched record's name.
+- **Common false negatives:**
+  - empty or truncated addresses combined with a common or typo'd name;
+  - pseudo-word replacement names with short addresses;
+  - transliterations the rule set does not cover.
+
+  At the pair level, the decoder is precision-first: pair precision 0.998 against recall 0.957 in CV. Most of the
+  remaining F0.5 is lost on recall.
+
+**What didn't work** (all measured and rejected by the gates)
+- **Decoy penalties at decoding** (logit penalties by house-number relation, empty candidate address, sibling
+  groups): OOF −0.0008 to −0.0031.
+- **Per-group thresholds / density correction** (filling empty rows or adding matches where test looks denser than
+  train): no OOF gain; it only helps if test differs from train, which cannot be checked.
+- **Learned appended-word vocabulary** (v3, v3b): CV −0.0002 to −0.0003, but LOCO US→India −0.0075 to −0.0080. The
+  lists pick up country-specific typos and location words.
+- **Explainability / uniqueness feature group** (token alignment, same-name counts, IDF overlap): CV +0.0009, but
+  LOCO US→India −0.0019.
+- **House-number decode shift** (+0.05 if equal, −0.05 if 1–5 apart): +0.00000.
+- **Empty-address name-only channel** (reverse top-40 by name for records with an empty address): +0.19 pt recall
+  for +3–5 cands/S1, below the 0.2 pt bar.
+- **Exact-duplicate propagation** and **tighter blocking cut-offs** (the pruner does better at every candidate
+  budget).
+
+---
+
+## 6. Conclusion
+
+- The largest gains came from three sources:
+  1. the reverse-direction blocker over the full S1 index;
+  2. a fine-tuned multilingual cross-encoder used as a feature;
+  3. dense retrieval: +1.0 pt blocking recall in India and +0.8 pt in US at under 2 extra candidates per S1.
+- Each gain was kept only after CV and leave-one-country-out gates.
+- Exact expected-F0.5 decoding with the one-owner rule turns calibrated pair probabilities into the metric's optimal
+  sets.
+- The main lesson: with an unseen test country, the gate that matters is transfer (LOCO), not in-distribution CV.
+  Several CV gains were rejected because they learned country-specific vocabulary.
+
+---
+
+## Appendix
+
+### A. Code Artefacts
+- `code/business_entity_resolution/src/`: the whole pipeline. Entry points in order: `prep.py` → `learn_translit.py`
+  → `build_pairs.py` → `append_features.py` → Kaggle (`kaggle_ce/ce_train_score.py`, `kaggle_ce/dense_retrieve.py`)
+  → `build_dense.py` → `train.py --final` → `predict.py --rescore` → `fr_sib.py` / `fr_acro.py`.
+- `README.md` has the exact commands, inputs and outputs, and measured run times.
+- `requirements.txt` (laptop) and `kaggle_requirements.txt` (GPU kernels) pin versions.
+- `models/` holds the final models and a manifest with the hashes of the models and output files.
+
+### B. Additional Results
+- **Blocking ablation** (20k S1 per country, recall / cands per S1):
+
+  | blocker set | India | US |
+  |---|---|---|
+  | forward only | 0.9662 / 39.6 | 0.9671 / 39.7 |
+  | reverse only | 0.9633 / 53.4 | 0.9827 / 55.5 |
+  | CONFIG | 0.9760 / 39.9 | 0.9838 / 40.7 |
+  | CONFIG, independent seed | 0.9764 | 0.9828 |
+
+- **India normalisation history** (union recall, old forward blocker): 0.9238 → 0.9579 (addresses, French regions,
+  learned dictionary) → 0.9639 (country-aware abbreviations, suffix typos) → 0.9663 (aliases, lookalikes,
+  honorifics).
+- **Pruner:** th:0.01:12 keeps 6.48 cands/S1 on train with 99.25% of blocked positives, against 40 blocked; CV
+  0.9800 vs 0.9788 at th:0.03:8.
