@@ -1,0 +1,8 @@
+C:/amazon ml/student_resource/work/submission_v8: 1732544 S1 rows (candidates 1732544, same set True); subset violations 0
+  France: matches/S1 3.008 | empty 6.43% | cands/S1 7.62
+  India : matches/S1 3.297 | empty 5.96% | cands/S1 7.50
+  US    : matches/S1 3.353 | empty 5.83% | cands/S1 7.28
+C:/amazon ml/student_resource/work/submission_v8_fr: 1732544 S1 rows (candidates 1732544, same set True); subset violations 0
+  France: matches/S1 2.991 | empty 6.56% | cands/S1 7.62
+  India : matches/S1 3.297 | empty 5.96% | cands/S1 7.50
+  US    : matches/S1 3.353 | empty 5.83% | cands/S1 7.28

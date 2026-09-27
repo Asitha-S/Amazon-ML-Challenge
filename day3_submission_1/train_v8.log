@@ -1,0 +1,39 @@
+  train_pairs_India_0.parquet: 3978137 pairs, 100000 sampled S1, 338009 positives
+  train_pairs_India_1.parquet: 11944911 pairs, 300000 sampled S1, 1014406 positives
+  train_pairs_US_0.parquet: 4071238 pairs, 100000 sampled S1, 340080 positives
+  train_pairs_US_1.parquet: 12136482 pairs, 300000 sampled S1, 1019932 positives
+pruning th:0.01:12: kept 5180137 of 32130768 pairs (6.48/S1), positives kept 0.9925
+    [mem] after loading: RSS 3.0 GB, peak 6.6 GB
+pairs 5180137, positives 2692213, sampled S1 800000, stage-1 features 113, groups ['C', 'B', 'CE'], prune th:0.01:12, sib True (449s)
+    [mem] cv before stage-1 Dataset: RSS 3.0 GB, peak 6.6 GB
+    [mem] cv after stage-1 Dataset: RSS 3.5 GB, peak 6.6 GB
+    [mem] cv after fold-0 training: RSS 3.6 GB, peak 6.6 GB
+  cv stage-1 fold 0: 3881524 train rows (102s, peak RSS 6.6 GB)
+  cv stage-1 fold 1: 3886988 train rows (100s, peak RSS 6.6 GB)
+  cv stage-1 fold 2: 3883461 train rows (102s, peak RSS 6.6 GB)
+  cv stage-1 fold 3: 3888438 train rows (112s, peak RSS 6.6 GB)
+  [CV v8] India : macro-F0.5 0.9832 | predicted/S1 3.30 vs true 3.46 | empty 5.92% vs singletons 5.61% | pair P 0.9984 R 0.9523
+  [CV v8] US    : macro-F0.5 0.9858 | predicted/S1 3.33 vs true 3.46 | empty 5.81% vs singletons 5.59% | pair P 0.9980 R 0.9613
+  [CV v8] ALL   : macro-F0.5 0.9845 | predicted/S1 3.32 vs true 3.46 | empty 5.86% vs singletons 5.60% | pair P 0.9982 R 0.9568
+  [CV v8, miss_rate 0.02] India : macro-F0.5 0.9832 | predicted/S1 3.30 vs true 3.46 | empty 5.92% vs singletons 5.61% | pair P 0.9984 R 0.9524
+  [CV v8, miss_rate 0.02] US    : macro-F0.5 0.9858 | predicted/S1 3.33 vs true 3.46 | empty 5.81% vs singletons 5.59% | pair P 0.9980 R 0.9614
+  [CV v8, miss_rate 0.02] ALL   : macro-F0.5 0.9845 | predicted/S1 3.32 vs true 3.46 | empty 5.86% vs singletons 5.60% | pair P 0.9982 R 0.9569
+    [mem] loco US->India before stage-1 Dataset: RSS 3.8 GB, peak 8.4 GB
+    [mem] loco US->India after stage-1 Dataset: RSS 4.4 GB, peak 8.4 GB
+    [mem] loco US->India after fold-0 training: RSS 4.4 GB, peak 8.4 GB
+  loco US->India stage-1 fold 0: 1939654 train rows (62s, peak RSS 8.4 GB)
+  loco US->India stage-1 fold 1: 1943028 train rows (66s, peak RSS 8.4 GB)
+  loco US->India stage-1 fold 2: 1943163 train rows (75s, peak RSS 8.4 GB)
+  loco US->India stage-1 fold 3: 1941830 train rows (76s, peak RSS 8.4 GB)
+  [LOCO train US -> India] India : macro-F0.5 0.9811 | predicted/S1 3.29 vs true 3.46 | empty 5.94% vs singletons 5.61% | pair P 0.9975 R 0.9484
+  LOCO US->India done (613s)
+    [mem] loco India->US before stage-1 Dataset: RSS 1.6 GB, peak 8.4 GB
+    [mem] loco India->US after stage-1 Dataset: RSS 3.4 GB, peak 8.4 GB
+    [mem] loco India->US after fold-0 training: RSS 3.5 GB, peak 8.4 GB
+  loco India->US stage-1 fold 0: 1941870 train rows (68s, peak RSS 8.4 GB)
+  loco India->US stage-1 fold 1: 1943960 train rows (78s, peak RSS 8.4 GB)
+  loco India->US stage-1 fold 2: 1940298 train rows (77s, peak RSS 8.4 GB)
+  loco India->US stage-1 fold 3: 1946608 train rows (76s, peak RSS 8.4 GB)
+  [LOCO train India -> US] US    : macro-F0.5 0.9837 | predicted/S1 3.33 vs true 3.46 | empty 5.73% vs singletons 5.59% | pair P 0.9960 R 0.9603
+  LOCO India->US done (640s)
+total 2418s, peak RSS 9.4 GB

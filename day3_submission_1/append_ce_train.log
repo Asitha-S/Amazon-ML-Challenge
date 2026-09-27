@@ -1,0 +1,5 @@
+    CE scores C:\amazon ml\student_resource\work/kaggle_ce/out/ce_e5s_train_oof.parquet: 5180137 pairs, 5180137 scored
+[train India_0] group CE: 5 columns x 3978137 rows (9s)
+[train India_1] group CE: 5 columns x 11944911 rows (7s)
+[train US_0] group CE: 5 columns x 4071238 rows (4s)
+[train US_1] group CE: 5 columns x 12136482 rows (7s)

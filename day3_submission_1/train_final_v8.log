@@ -1,0 +1,24 @@
+LightGBM {'objective': 'binary', 'learning_rate': 0.1, 'num_leaves': 127, 'min_data_in_leaf': 100, 'feature_fraction': 0.8, 'bagging_fraction': 0.8, 'bagging_freq': 1, 'lambda_l2': 1.0, 'verbose': -1, 'num_threads': 16, 'max_bin': 255}; R1 750, R2 100
+  train_pairs_India_0.parquet: 3978137 pairs, 100000 sampled S1, 338009 positives
+  train_pairs_India_1.parquet: 11944911 pairs, 300000 sampled S1, 1014406 positives
+  train_pairs_US_0.parquet: 4071238 pairs, 100000 sampled S1, 340080 positives
+  train_pairs_US_1.parquet: 12136482 pairs, 300000 sampled S1, 1019932 positives
+pruning th:0.01:12: kept 5180137 of 32130768 pairs (6.48/S1), positives kept 0.9925
+    [mem] after loading: RSS 5.5 GB, peak 8.4 GB
+pairs 5180137, positives 2692213, sampled S1 800000, stage-1 features 113, groups ['C', 'B', 'CE'], prune th:0.01:12, sib True (235s)
+    [mem] cv before stage-1 Dataset: RSS 5.5 GB, peak 8.4 GB
+    [mem] cv after stage-1 Dataset: RSS 6.1 GB, peak 8.4 GB
+    [mem] cv after fold-0 training: RSS 6.1 GB, peak 8.4 GB
+  cv stage-1 fold 0: 3881524 train rows (117s, peak RSS 8.4 GB)
+  cv stage-1 fold 1: 3886988 train rows (122s, peak RSS 8.4 GB)
+  cv stage-1 fold 2: 3883461 train rows (128s, peak RSS 8.4 GB)
+  cv stage-1 fold 3: 3888438 train rows (135s, peak RSS 8.4 GB)
+  [CV v8] India : macro-F0.5 0.9832 | predicted/S1 3.30 vs true 3.46 | empty 5.92% vs singletons 5.61% | pair P 0.9984 R 0.9523
+  [CV v8] US    : macro-F0.5 0.9858 | predicted/S1 3.33 vs true 3.46 | empty 5.81% vs singletons 5.59% | pair P 0.9980 R 0.9613
+  [CV v8] ALL   : macro-F0.5 0.9845 | predicted/S1 3.32 vs true 3.46 | empty 5.86% vs singletons 5.60% | pair P 0.9982 R 0.9568
+  [CV v8, miss_rate 0.02] India : macro-F0.5 0.9832 | predicted/S1 3.30 vs true 3.46 | empty 5.92% vs singletons 5.61% | pair P 0.9984 R 0.9524
+  [CV v8, miss_rate 0.02] US    : macro-F0.5 0.9858 | predicted/S1 3.33 vs true 3.46 | empty 5.81% vs singletons 5.59% | pair P 0.9980 R 0.9614
+  [CV v8, miss_rate 0.02] ALL   : macro-F0.5 0.9845 | predicted/S1 3.32 vs true 3.46 | empty 5.86% vs singletons 5.60% | pair P 0.9982 R 0.9569
+top 20 features (stage-2 gain): p1 71.7%, ce_score 26.9%, p1_gap 0.3%, revgap_full 0.2%, sib_hn 0.1%, ce_rev_gap 0.1%, rev2_full 0.0%, p1_max 0.0%, hn_ratio 0.0%, hd_eq 0.0%, rk_name 0.0%, sib_addr_max 0.0%, p1_sum 0.0%, rev2_name 0.0%, sib_src_diff 0.0%, hd_contain 0.0%, n_first_eq 0.0%, ad_num_b 0.0%, hn_conf 0.0%, ce_gap 0.0%
+saved C:\amazon ml\student_resource\work/models_v8.pkl
+total 1456s, peak RSS 9.1 GB

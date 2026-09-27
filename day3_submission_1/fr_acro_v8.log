@@ -1,0 +1,4 @@
+acronym tokens: 729 (e.g. de, and, du, des, la, fils, jean, buch, cap, lege, auto, paul, saad, art, arts, usep, aide, bien, lbm, judo, vie, moto, tous, cafe, mam)
+acro_conflict flagged 1422 pairs (147 are v7 matches); v7 France matches removed by acro_conflict (vs sub_fr_sib_v8): 15
+France matches/S1: v7 3.008 | sub_fr_sib_v8 2.992 | sub_fr_acro 2.991; empty % 6.56
+GATE PASS; wrote C:\amazon ml\student_resource\work/submission_v8_fr

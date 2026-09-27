@@ -1,0 +1,4 @@
+    CE scores C:\amazon ml\student_resource\work/kaggle_ce/out/ce_e5s_test.parquet: 12884741 pairs, 12884741 scored
+[test France] group CE: 5 columns x 11798175 rows (21s)
+[test India] group CE: 5 columns x 34632924 rows (20s)
+[test US] group CE: 5 columns x 28102985 rows (16s)
