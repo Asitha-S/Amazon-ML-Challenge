@@ -199,6 +199,12 @@ pruner and the model.
   {0,1} and scores {2,3}; model B does the reverse. So every train score is out-of-fold for the S1 it belongs to.
   Test is scored with the mean of A and B.
 - OOF AUC 0.9988; 4.82 h on 2 × T4 (Kaggle).
+- **More cross-encoders** (same OOF protocol):
+  - `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` (Apache-2.0, 118M parameters): OOF AUC 0.9980,
+    4.90 h, used as group CE2.
+  - **CE-lite:** e5-small fine-tuned on 1M pairs including the dense-new pairs, which have no e5s score. OOF AUC
+    0.9974, 1.05 h. It gives CE scores to the dense-new pairs (group CEL).
+  - [FINAL: xlm-roberta-base (MIT, 279M) on the uncertain band, group CE3]
 - The final model is the LightGBM stack. Both neural models are MIT-licensed and far below the 8B-parameter limit.
 
 ### Model type
@@ -285,6 +291,9 @@ is chosen when no candidate is likely) and multi-match S1 in the same way.
   for +3–5 cands/S1, below the 0.2 pt bar.
 - **Non-Latin rank-50 dense pass** (forward ranks 11–50 to India S2/S3 names without a Latin letter, reverse ranks
   4–50 from them): +0.012 pt recall for +0.71 cands/S1, at most +0.07 pt at about 37 cands/S1.
+- **Per-country calibration** (an isotonic map per training country on top of the pooled calibrator, cross-fitted):
+  −0.00002 on the v9 OOF.
+- **Mean-probability ensemble of v8 and v9** (OOF): 0.9882, the same as v9 alone.
 - **Exact-duplicate propagation** and **tighter blocking cut-offs** (the pruner does better at every candidate
   budget).
 
