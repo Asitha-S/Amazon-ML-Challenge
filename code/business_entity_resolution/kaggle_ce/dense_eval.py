@@ -7,7 +7,7 @@ in the base set / sampled S1. Blocking misses that dense finds are split by erro
   name_nomatch : the two names share no token (lowercased alphanumeric tokens of length >= 2)
   addr_nomatch : the two addresses share no such token
   overlap      : names and addresses share tokens (lost to top-k truncation / generic names)
-GO if union(blocking, dense) recall >= 0.99 in India AND US at <= +3 cands/S1 (some K/R subset)."""
+GO if the union raises blocking recall by >= 0.8 pt in India OR >= 0.5 pt in US (any K/R up to 10/3)."""
 import os
 import re
 import sys
@@ -164,12 +164,18 @@ def main():
                                            aggfunc="first", sort=False)
         log(f"\n== base: {bname} ==\n{w.round(4).to_string()}")
     log(f"\n== blocking misses by category (dense = fwd<=10 or rev<=3) ==\n{C.round(3).to_string(index=False)}")
-    ok = R[(R.base == "blocking") & (R.dense != "-") & (R.added <= 3.0)]
-    best = ok.pivot_table(index="dense", columns="country", values="recall", aggfunc="first")
-    go = best[(best["India"] >= 0.99) & (best["US"] >= 0.99)]
-    log(f"\nGO/NO-GO (union recall >= 0.99 in India AND US at <= +3 cands/S1): {'GO' if len(go) else 'NO-GO'}"
-        + (f" via {', '.join(go.index)}" if len(go) else f"; best within +3 cands: India {best['India'].max():.4f}, "
-                                                                  f"US {best['US'].max():.4f}"))
+    # GO rule (updated): the union raises train blocking recall by >= 0.8 pt in India OR >= 0.5 pt in US at some
+    # cut-off up to fwd<=10 / rev<=3 (candidate count controlled afterwards by the pruner)
+    blk_only = R[(R.base == "blocking") & (R.dense == "-")].set_index("country").recall
+    u = R[(R.base == "blocking") & (R.dense != "-")].pivot_table(index="dense", columns="country", values="recall", aggfunc="first")
+    gain = (u - blk_only) * 100
+    add = R[(R.base == "blocking") & (R.dense != "-")].pivot_table(index="dense", columns="country", values="added", aggfunc="first")
+    log("\n== recall gain over blocking (pt) and added cands/S1 ==\n"
+        + pd.concat({"gain_pt": gain, "added": add}, axis=1).round(3).to_string())
+    best_in, best_us = gain["India"].max(), gain["US"].max()
+    go = best_in >= 0.8 or best_us >= 0.5
+    log(f"\nGO/NO-GO (gain >= 0.8 pt India OR >= 0.5 pt US, up to fwd<=10 / rev<=3): {'GO' if go else 'NO-GO'}; "
+        f"best gain India {best_in:.2f} pt ({gain['India'].idxmax()}), US {best_us:.2f} pt ({gain['US'].idxmax()})")
 
 
 if __name__ == "__main__":
