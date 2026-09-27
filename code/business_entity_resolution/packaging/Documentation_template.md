@@ -22,7 +22,7 @@ The pipeline has five stages:
 
 Every change had to pass two gates before it was kept: 4-fold CV on 800k training S1, and leave-one-country-out
 (LOCO), our stand-in for France, which has no labels. Public leaderboard: 0.966 → 0.971 → 0.974 → 0.978 →
-**[FINAL]**.
+0.9834 → **[FINAL]**.
 
 ---
 
@@ -247,8 +247,9 @@ is chosen when no candidate is likely) and multi-match S1 in the same way.
   including S1 with no candidates.
 - **LOCO:** train on one country, score the other.
 - **Gate:** a change is kept only if CV improves by ≥ 0.0005–0.001 and LOCO is not worse.
-- **CV vs leaderboard:** CV ranked every submission correctly, and the leaderboard sat 0.0065–0.009 below CV
-  (0.9753 → 0.966, 0.9788 → 0.971, 0.9815 → 0.974, 0.9845 → 0.978). We attribute the gap to France.
+- **CV vs leaderboard:** CV ranked every submission correctly, and the leaderboard sat 0.0048–0.009 below CV
+  (0.9753 → 0.966, 0.9788 → 0.971, 0.9815 → 0.974, 0.9845 → 0.978, 0.9882 → 0.9834). We attribute the gap to
+  France; the dense channel narrowed it the most.
 
 | submission | model | CV (India / US / all) | LOCO US→India / India→US | public LB |
 |---|---|---|---|---|
@@ -258,7 +259,7 @@ is chosen when no candidate is likely) and multi-match S1 in the same way.
 | v7 + France rules (sub_fr_acro) | v7 + sibling / acronym rules | same as v7 | same as v7 | 0.974 (+0.0001) |
 | sub_dec3 (rejected) | v7 + strong decoy penalties at decoding | OOF −0.0031 | – | 0.972 |
 | v8_fr | + cross-encoder + France rules | 0.9832 / 0.9858 / 0.9845 | 0.9811 / 0.9837 * | **0.978** |
-| v9_fr | + dense retrieval channel, pruner with dense features (8.55 cands/S1) | 0.9880 / 0.9884 / 0.9882 | 0.9837 / 0.9855 * | [LB v9] |
+| v9_fr | + dense retrieval channel, pruner with dense features (8.55 cands/S1) | 0.9880 / 0.9884 / 0.9882 | 0.9837 / 0.9855 * | **0.9834** |
 | final | [FINAL] | [FINAL] | [FINAL] | [FINAL] |
 
 \* The cross-encoder was trained on both countries, so LOCO with the CE feature overstates transfer to France.

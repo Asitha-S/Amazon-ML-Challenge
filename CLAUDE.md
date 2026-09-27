@@ -222,9 +222,11 @@ listed, US 5) plus digit-lookalike typos (6lobal, 8alaji); test France: farmacie
 | sub_dec3 (rejected) | 2026-09-27 | v7 + strong decoy penalties (decoding) | same as v7 | | | | OOF -0.0031 | 0.972 |
 | v8 candidate (work/submission_v8) | 2026-09-27 | v7 + group CE v2 (e5-small cross-encoder: score, rank, gap, rev_gap) | 7.62 / 7.50 / 7.28 | 3.01 / 3.30 / 3.35 | 6.43 / 5.96 / 5.83 | | 0.9845 | |
 | v8_fr (work/submission_v8_fr) | 2026-09-27 | v8 + France sibling (clean) + acronym rules | same | 2.99 / 3.30 / 3.35 | 6.56 / 5.96 / 5.83 | cp 188 MB, mr 96 MB | 0.9845 | **0.978** |
+| v9_fr (work/submission_v9_fr) | 2026-09-27 | v8 + dense retrieval channel, dense pruner th:0.002:16 (groups C,B,CE,DI) + France rules | 9.39 / 9.75 / 9.12 | 3.15 / 3.35 / 3.38 | 5.97 / 5.81 / 5.76 | cp 211 MB, mr 96 MB | 0.9882 | **0.9834** |
 
 v7 upload confirmed: 3.2671 matches/S1, 103,791 empty rows (matches work/submission_v7 exactly).
-CV ranked every submission correctly; LB sat 0.0065-0.009 below CV (0.9753->0.966, 0.9788->0.971, 0.9815->0.974, 0.9845->0.978).
+CV ranked every submission correctly; LB sat 0.0048-0.009 below CV (0.9753->0.966, 0.9788->0.971, 0.9815->0.974, 0.9845->0.978, 0.9882->0.9834).
+v9_fr = branch `day-3-submission-2`.
 v8_fr = branch `day-3-submission-1` (outputs gzip, models_v8.pkl, logs). v8 LOCO US->India 0.9811 / India->US 0.9837 (v7: 0.9413 / 0.9678); the CE model was trained on both countries, so the
 LOCO gain overstates transfer. House-number decode shift (hn_adjust.py): +0.00000 on the v8 OOF -> rejected.
 
