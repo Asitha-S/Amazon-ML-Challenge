@@ -61,6 +61,11 @@ class Job:
         log(f"train pairs {len(self.tr)} (positives {int(self.tr.label.sum())}), test pairs {len(self.te)}, "
             f"records {len(self.text)}")
         self.tok = AutoTokenizer.from_pretrained(a.model)
+        try:
+            from huggingface_hub import model_info
+            log(f"model {a.model}: licence {(model_info(a.model).card_data or {}).get('license')}")
+        except Exception as e:
+            log(f"model {a.model}: licence check failed ({e})")
         self.state = self._load_state()
         self.rates = {"train": None, "score": None}
 
