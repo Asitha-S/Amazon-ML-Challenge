@@ -72,6 +72,9 @@ def sibling_features(D, rows, p1):
     for country in np.unique(D.ctry[rows]):
         m = np.flatnonzero(D.ctry[rows] == country)
         r = rows[m]
-        S = sib_core(D.s1[r], D.local[r, 1], np.asarray(p1)[m], s23_texts("train", country))
+        t23 = s23_texts("train", country)
+        if len(t23["src"]) == 0:  # pseudo-labelled test country (France, frpl.py): its records are in the test split
+            t23 = s23_texts("test", country)
+        S = sib_core(D.s1[r], D.local[r, 1], np.asarray(p1)[m], t23)
         out.iloc[m] = S.values
     return out
