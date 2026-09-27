@@ -1,11 +1,14 @@
 # ML Challenge 2026: Business Entity Resolution Solution
 
-**Team Name:** [TEAM NAME]
+**Team Name:** HAC-V
 **Team Members:** [MEMBERS]
 **Submission Date:** 2026-09-27
 
-Final model: **v9 + per-source caps** (file `sub_v9_caps`). It is v9 (dense retrieval channel, pruner with dense
-features, groups C, B, CE and DI, sibling features, France rules) with at most 5 S2 and 6 S3 matches per S1.
+Final model: **v9 + France self-training blend + per-source caps** (file `submission_v9blend_fr_caps`).
+- **India / US:** v9 (dense retrieval channel, pruner with dense features, groups C, B, CE and DI, sibling features).
+- **France:** p = sigmoid((logit p_v9 + logit p_v11pl) / 2), where v11pl is v9 retrained with France pseudo-labels
+  (self-training on v9's confident France test pairs), then the France rules.
+- **Everywhere:** at most 5 S2 and 6 S3 matches per S1.
 
 ---
 
@@ -23,7 +26,7 @@ The pipeline has five stages:
 
 Every change had to pass two gates before it was kept: 4-fold CV on 800k training S1, and leave-one-country-out
 (LOCO), our stand-in for France, which has no labels. Public leaderboard: 0.966 → 0.971 → 0.974 → 0.978 →
-**0.9834** (v9_fr; the final file adds the per-source caps, which change 81 of 5.77M matches).
+0.9834 → **0.98355** (final).
 
 ---
 
@@ -245,6 +248,16 @@ is chosen when no candidate is likely) and multi-match S1 in the same way.
   - **Acronym conflict.**
   - Each has a gate on how many matches it may remove. Together they removed 0.6% of France matches in v8
     (4,389 removed, 34 added).
+- **France self-training blend (final):**
+  - Pseudo-labels come from v9's confident France test pairs (p ≥ 0.99 as 1, p ≤ 0.01 as 0).
+  - Selection: S1 whose best candidate has p in (0.2, 0.8) are left out; at most 3 negatives per positive per S1
+    (hardest first); weight 0.5·(2|p − 0.5|)².
+  - That gives 1,880,864 France pairs (757,169 positive) over 256,857 S1. They are added to the India/US training set
+    as model v11pl, with calibration fitted on true-label pairs only.
+  - France test scores are the 50/50 logit average of v9 and v11pl over v9's kept France pairs (the models agree at
+    r = 0.996). The France rules are applied after the blend. India and US are untouched.
+  - Chosen by a leaderboard A/B test, because CV can't measure France: v9_fr 0.9834, pseudo-label model alone
+    0.98354, 50/50 blend 0.98355.
 
 ---
 
@@ -269,7 +282,8 @@ is chosen when no candidate is likely) and multi-match S1 in the same way.
 | v8_fr | + cross-encoder + France rules | 0.9832 / 0.9858 / 0.9845 | 0.9811 / 0.9837 * | **0.978** |
 | v9_fr | + dense retrieval channel, pruner with dense features (8.55 cands/S1) | 0.9880 / 0.9884 / 0.9882 | 0.9837 / 0.9855 * | **0.9834** |
 | sub_fr_up (probe) | v9_fr with France logit(p) + 0.5 | same as v9 (France-only change) | – | 0.9833 |
-| **final: sub_v9_caps** | v9_fr + per-source caps (S2 ≤ 5, S3 ≤ 6 per S1; 81 of 5.77M matches dropped) | 0.9880 / 0.9884 / 0.9882 (caps: +0.00000 OOF) | 0.9837 / 0.9855 * | 0.9834 (v9_fr) |
+| v9pl_fr_caps | v9 + France pseudo-labels (France rows only) + caps | same as v9 (France-only change) | – | 0.98354 |
+| **final: v9blend_fr_caps** | v9 + France 50/50 logit blend of v9 and v11pl + France rules + per-source caps (S2 ≤ 5, S3 ≤ 6) | 0.9880 / 0.9884 / 0.9882 (caps: +0.00000 OOF) | 0.9837 / 0.9855 * | **0.98355** |
 
 \* The cross-encoder was trained on both countries, so LOCO with the CE feature overstates transfer to France.
 
@@ -312,8 +326,8 @@ is chosen when no candidate is likely) and multi-match S1 in the same way.
   - CV can't measure France, so the decision went to a **leaderboard A/B test**: one file with v11 trained on
     France pseudo-labels, one with v9's France rows. India and US rows are identical in both. The refined
     selection was used: S1 whose best candidate has p in (0.2, 0.8) excluded, at most 3 negatives per
-    positive per S1 (hardest first), soft weights 0.5·(2|p − 0.5|)². This package does not use it (v9 +
-    caps).
+    positive per S1 (hardest first), soft weights 0.5·(2|p − 0.5|)². Leaderboard: pseudo-label model alone 0.98354,
+    50/50 logit blend with v9 0.98355, v9_fr 0.9834. The final uses the blend (France only; see §4).
 - **France decoding shift** (logit(p) + 0.5 for France before decoding; India and US rows identical): 0.9833 on the
   public leaderboard against 0.9834 for v9_fr (−0.0001), so no shift is applied. +1.0 and −0.5 were built but not
   submitted.
@@ -341,10 +355,13 @@ is chosen when no candidate is likely) and multi-match S1 in the same way.
 ### A. Code Artefacts
 - `code/business_entity_resolution/src/`: the whole pipeline. Entry points in order: `prep.py` → `learn_translit.py`
   → `build_pairs.py` → `append_features.py` → Kaggle (`kaggle_ce/ce_train_score.py`, `kaggle_ce/dense_retrieve.py`)
-  → `build_dense.py` → `train.py --final` → `predict.py --rescore` → `fr_sib.py` / `fr_acro.py`.
+  → `build_dense.py` → `train.py --final` (v9) → `predict.py --rescore` → `fr_sib.py` / `fr_acro.py` → `frpl.py
+  build` → `train.py --final` (v11pl) → `predict.py --rescore --countries France` → `blend_fr.py` (France rules and
+  `caps.py` included).
 - `README.md` has the exact commands, inputs and outputs, and measured run times.
 - `requirements.txt` (laptop) and `kaggle_requirements.txt` (GPU kernels) pin versions.
-- `models/` holds the final models and a manifest with the hashes of the models and output files.
+- `models/` holds both final models (`models_v9.pkl`, `models_v11pl.pkl`) and a manifest with the hashes of the
+  models and output files.
 
 ### B. Additional Results
 - **Blocking ablation** (20k S1 per country, recall / cands per S1):

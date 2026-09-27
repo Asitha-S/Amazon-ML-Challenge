@@ -6,8 +6,8 @@ Everything runs on one laptop (CPU; 16 cores, 15 GB RAM) except two GPU steps. T
 (MIT licence, 117.7M parameters). No external data or API is used. Every table (states, French regions and
 departments, abbreviations, legal forms) is hand-written code in `src/normalize.py`.
 
-The times below were measured on this laptop and on Kaggle during the challenge. The final model is **v9 +
-per-source caps**.
+The times below were measured on this laptop and on Kaggle during the challenge. The final submission is
+**v9 + a France-only self-training blend + per-source caps** (`work/submission_v9blend_fr_caps`, public 0.98355).
 
 ## 0. Setup
 
@@ -134,7 +134,7 @@ python train.py --final --prune th:0.01:12 --groups C,B,CE --sib \
 Final model (v9, 33 min, peak 8.9 GB):
 
 ```
-python train.py --final --prune th:0.002:16 --prune-dense --groups C,B,CE,DI --sib \n    --pattern "../../../work/train_pairs_*_1[01].parquet" --tag v9
+python train.py --final --prune th:0.002:16 --prune-dense --groups C,B,CE,DI --sib --pattern "../../../work/train_pairs_*_1[01].parquet" --tag v9
 ```
 
 Test sidecars for the dense caches:
@@ -149,34 +149,47 @@ The v8 command above (sparse candidates only) is kept for reference.
 
 `train.py --cv --loco` with the same arguments reproduces the validation numbers: CV plus LOCO takes 40 min.
 
-## 8. Scoring and France rules
+## 8. v9 scoring and France rules
 
 ```
-python predict.py --rescore --models ../../../work/models_<tag>.pkl --out ../../../work/submission_<tag>   # 7.3 min
-python fr_sib.py submission_<tag> --clean --out sub_fr_sib_<tag>                                        # 1 min
-python fr_acro.py --base submission_<tag> --sib-sub sub_fr_sib_<tag> --out submission_<tag>_fr          # 1 min
-python ../../../utils/validate_submission.py -m .../matching_results.tsv -c .../candidate_pairs.tsv --check-ids
-python check_subset.py ../../../work/submission_<tag>_fr
+python predict.py --rescore --models ../../../work/models_v9.pkl --out ../../../work/submission_v9   # 9.5 min
+for c in France India US; do cp ../../../work/test_scored_$c.parquet ../../../work/test_scored_${c}_v9.parquet; done
+export DEC_CANDS_SUFFIX=_d
+python fr_sib.py submission_v9 --clean --out sub_fr_sib_v9                                          # 1 min
+python fr_acro.py --base submission_v9 --sib-sub sub_fr_sib_v9 --out submission_v9_fr               # 1 min (public 0.9834)
 ```
 
-Per-source caps (final step, decoding only):
+## 9. France self-training (model v11pl) and the final France blend
 
 ```
-python caps.py v9 submission_v9_fr --out sub_v9_caps   # at most 5 S2 and 6 S3 matches per S1
+# France pseudo-labels from v9's confident France test pairs (p >= 0.99 -> 1, p <= 0.01 -> 0). Refined selection:
+# ambiguous S1 (best p in (0.2, 0.8)) out, at most 3 negatives per positive per S1, soft weights 0.5*(2|p-0.5|)^2
+# -> work/train_pairs_France_20.parquet (+ _s1 table and C / B / CE sidecars)
+python frpl.py build --scored-tag v9 --groups C,B,CE
+# France C / B test sidecars for every candidate (v11pl's pruner keeps a different France set than v9's)
+python append_features.py C test --suffix _d --countries France --force
+python append_features.py B test --suffix _d --countries France --force
+# v9's configuration retrained on India / US + France pseudo-labels (calibration on true-label pairs only), ~45 min
+python train.py --final --prune th:0.002:16 --prune-dense --groups C,B,CE,DI --sib --pattern "../../../work/train_pairs_*_[12][01].parquet" --tag v11pl
+python predict.py --rescore --models ../../../work/models_v11pl.pkl --countries France             # France scores only
+cp ../../../work/test_scored_France.parquet ../../../work/test_scored_France_v11pl.parquet
+# France-only 50/50 logit blend of v9 and v11pl over v9's kept France pairs, then the France rules (shift 0), the
+# per-source caps (at most 5 S2 / 6 S3 matches per S1), validate --check-ids and check_subset.
+# India / US rows and the candidate file come from submission_v9 unchanged (apart from the caps).
+python blend_fr.py v9 v11pl submission_v9blend_fr --w 0.5          # -> work/submission_v9blend_fr_caps (public 0.98355)
 ```
 
-Copy `work/sub_v9_caps/*.tsv` to `output/`. `candidate_pairs.tsv` is exactly the set of pairs the model
-scored.
+Copy `work/submission_v9blend_fr_caps/*.tsv` to `output/`. `candidate_pairs.tsv` is exactly v9's scored (kept)
+set.
 
-## 9. Package
+## 10. Package
 
 ```
-python ../packaging/make_zip.py --sub work/submission_<tag>_fr --base-sub work/submission_<tag> \
-    --models work/models_<tag>.pkl --scored-tag <tag> --team <team>
+python ../packaging/make_zip.py --sub work/submission_v9blend_fr_caps --base-sub work/submission_v9 --models work/models_v9.pkl --extra-models work/models_v11pl.pkl --scored-tag v9 --team HAC-V
 ```
 
-Back up `work/test_scored_<country>.parquet` to `..._<tag>.parquet` right after the rescore. `make_zip.py` uses
-those backups to check that the candidate file and the models come from the same run.
+`make_zip.py` checks that the candidate file equals the pairs scored with `models_v9.pkl`. It uses the backups
+`work/test_scored_<country>_v9.parquet` for that, so write them right after the v9 rescore.
 
 ## Source map (`src/`)
 
@@ -191,6 +204,7 @@ those backups to check that the candidate file and the models come from the same
 | `metric.py` | exact macro-F0.5 and the expected-F0.5 decoder |
 | `predict.py` | test scoring from caches; one S1 per candidate; decoder; output files |
 | `fr_sib.py`, `fr_acro.py`, `dec.py` | France sibling-conflict and acronym-conflict rules (decoding only) |
+| `frpl.py`, `blend_fr.py`, `caps.py` | France pseudo-labels (self-training), France-only logit blend, per-source caps |
 | `append_features.py`, `check_subset.py`, `oofeval.py` | feature sidecars; subset check; OOF evaluation / ensemble |
 | `kaggle_ce/` | Kaggle exports and kernels (cross-encoder, dense retrieval), dense recall evaluation |
 | `analysis/`, `tests/` | EDA noise-operator report; normalisation tests (`python tests/test_normalize.py`) |

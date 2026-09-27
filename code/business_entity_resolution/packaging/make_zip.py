@@ -4,6 +4,7 @@ file and the model files come from the same run.
 Usage (from student_resource/):
     python code/business_entity_resolution/packaging/make_zip.py --sub work/submission_v9_fr --models work/models_v9.pkl
         --scored-tag v9 --team <team_name> [--base-sub work/submission_v9] [--out work/<team>_submission.zip]
+        [--extra-models work/models_v11pl.pkl]
 
 Layout written:
     <team>_submission.zip
@@ -81,6 +82,7 @@ def main():
     ap.add_argument("--team", required=True)
     ap.add_argument("--base-sub", default=None)
     ap.add_argument("--out", default=None)
+    ap.add_argument("--extra-models", default="", help="comma list of further model files the submission depends on")
     a = ap.parse_args()
     sub = os.path.join(ROOT, a.sub) if not os.path.isabs(a.sub) else a.sub
     models = os.path.join(ROOT, a.models) if not os.path.isabs(a.models) else a.models
@@ -135,6 +137,15 @@ def main():
                     group_versions=M.get("group_versions"), sib=M.get("sib"), ce2=M.get("ce2"),
                     prune_feats=M.get("prune_feats"), cands_suffix=M.get("cands_suffix", ""), cv=M.get("cv"),
                     submission=a.sub, candidate_sha256=sha(cp), matching_sha256=sha(mr))
+    extra = [os.path.join(ROOT, x) if not os.path.isabs(x) else x for x in a.extra_models.split(",") if x]
+    manifest["extra_models"] = []
+    for x in extra:
+        with open(x, "rb") as f:
+            X = pickle.load(f)
+        manifest["extra_models"].append(dict(models=os.path.basename(x), sha256=sha(x), prune=X.get("prune"),
+                                             groups=X.get("groups"), group_versions=X.get("group_versions"),
+                                             sib=X.get("sib"), cv=X.get("cv")))
+        print(f"[4] extra models {os.path.basename(x)}: prune {X.get('prune')}, groups {X.get('groups')}")
     print(f"[4] models: prune {manifest['prune']}, groups {manifest['groups']}, sib {manifest['sib']}")
     if fail:
         print("NOT WRITTEN:\n  " + "\n  ".join(fail))
@@ -150,6 +161,8 @@ def main():
                     continue
                 z.write(p, f"{base}/{dst}/{os.path.relpath(p, os.path.join(CODE, sub_dir)).replace(os.sep, '/')}")
         z.write(models, f"{base}/models/{os.path.basename(models)}")
+        for x in extra:
+            z.write(x, f"{base}/models/{os.path.basename(x)}")
         z.writestr(f"{base}/models/MANIFEST.json", json.dumps(manifest, indent=1, default=str))
         for f, dst in (("README.md", f"{base}/README.md"), ("requirements.txt", f"{base}/requirements.txt"),
                        ("kaggle_requirements.txt", f"{base}/kaggle_requirements.txt"),
