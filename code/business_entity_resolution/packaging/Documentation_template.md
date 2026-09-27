@@ -207,8 +207,9 @@ pruner and the model.
   - **CE-lite:** e5-small fine-tuned on 1M pairs including the dense-new pairs, which have no e5s score. OOF AUC
     0.9974, 1.05 h. It gives CE scores to the dense-new pairs (group CEL).
   - **xlm-roberta-base** (MIT, 279M parameters), fine-tuned only on the uncertain band (v9 p in [0.02, 0.98]: 425k
-    train and 993k test pairs; 0.83 h). OOF AUC 0.8140 on the band, against 0.9086 for v9's own p there. It is
-    not part of the final model.
+    train and 993k test pairs; 0.83 h). OOF AUC 0.8140 on the band, against 0.9086 for v9's own p there. As
+    group CE3 in v11, India + US CV was +0.0000 over v9 (India 0.9881 vs 0.9880, US 0.9884 vs 0.9884), so it
+    is not part of the final model.
 - The final model is the LightGBM stack. Both neural models are MIT-licensed and far below the 8B-parameter limit.
 
 ### Model type
@@ -303,6 +304,7 @@ is chosen when no candidate is likely) and multi-match S1 in the same way.
 - **Per-country calibration** (an isotonic map per training country on top of the pooled calibrator, cross-fitted):
   −0.00002 on the v9 OOF.
 - **Mean-probability ensemble of v8 and v9** (OOF): 0.9882, the same as v9 alone.
+- **CE2 + CE-lite + stage-2 CE features (v10a):** CV 0.9883 against 0.9882 (+0.0001), below the +0.0005 gate.
 - **France self-training (pseudo-labels)**, tested with a proxy:
   - Method: a US-only model scores India; confident India pairs (p ≥ 0.99 as 1, ≤ 0.01 as 0; 3.12M pairs,
     0.11% wrong) join the training set at weight 0.5; the model retrains and re-scores India.
