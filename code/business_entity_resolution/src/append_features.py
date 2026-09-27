@@ -51,11 +51,12 @@ def main():
     group, split = args[0], args[1]
     countries = args[args.index("--countries") + 1].split(",") if "--countries" in args else None
     G = dict(GROUPS[group])
-    keep_pruner, keep_setting = None, None
+    keep_pruner, keep_setting, keep_feats = None, None, pruner.PRUNE_FEATS
     if "--keep-from" in args:  # e.g. --keep-from work/models_final.pkl --prune th:0.005:14
         import pickle
         with open(args[args.index("--keep-from") + 1], "rb") as f:
-            keep_pruner = pickle.load(f)["pruner"]
+            _m = pickle.load(f)
+            keep_pruner, keep_feats = _m["pruner"], _m.get("prune_feats", pruner.PRUNE_FEATS)
         keep_setting = args[args.index("--prune") + 1]
     if "--version" in args:  # recompute an older group version (group B: 1 = models v2, 3 = v3b)
         G["version"] = int(args[args.index("--version") + 1])
@@ -92,7 +93,7 @@ def main():
             sub = np.arange(len(a))
             if keep_pruner is not None:  # only rows a pruner setting at least this loose can keep; others NaN
                 cands = add_block_group_features(pf.read_row_group(i).to_pandas())
-                score = keep_pruner.predict(cands[pruner.PRUNE_FEATS].to_numpy(np.float32))
+                score = keep_pruner.predict(cands[keep_feats].to_numpy(np.float32))
                 sub = np.flatnonzero(pruner.keep_mask(cands, keep_setting, score))
                 del cands
             n_done += len(sub)

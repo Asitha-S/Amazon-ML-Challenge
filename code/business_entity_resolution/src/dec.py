@@ -24,14 +24,17 @@ GROUPS = ["cand_addr_empty", "equal", "contains", "edit1", "both_missing", "diff
 
 
 def table(country):
+    """Scored test pairs of the last rescore + decoding groups. DEC_CANDS_SUFFIX=_d: dense-augmented caches."""
+    sfx = os.environ.get("DEC_CANDS_SUFFIX", "")
     sc = pd.read_parquet(f"{WORK_DIR}/test_scored_{country}.parquet")
-    cand = pd.read_parquet(f"{WORK_DIR}/test_cands_{country}.parquet", columns=["s1_idx", "c_idx"])
+    cand = pd.read_parquet(f"{WORK_DIR}/test_cands_{country}{sfx}.parquet", columns=["s1_idx", "c_idx"])
     cand["pos"] = np.arange(len(cand))
     pos = sc.merge(cand, on=["s1_idx", "c_idx"], how="left")["pos"].values
-    b = pq.read_table(f"{WORK_DIR}/test_feats_{country}.parquet", columns=["hn_a", "hn_b", "a_has_b", "n_tsr"])
-    c = pq.read_table(f"{WORK_DIR}/test_feats_{country}.C.parquet",
+    assert not np.isnan(pos.astype(np.float64)).any(), "scored pairs missing from the candidate cache (DEC_CANDS_SUFFIX?)"
+    b = pq.read_table(f"{WORK_DIR}/test_feats_{country}{sfx}.parquet", columns=["hn_a", "hn_b", "a_has_b", "n_tsr"])
+    c = pq.read_table(f"{WORK_DIR}/test_feats_{country}{sfx}.C.parquet",
                       columns=["hd_eq", "hd_contain", "hd_edit1", "a_in_b", "b_in_a", "pw_b", "alias_b"])
-    bb = pq.read_table(f"{WORK_DIR}/test_feats_{country}.B.parquet", columns=["nd_oth_a", "nd_oth_b"])
+    bb = pq.read_table(f"{WORK_DIR}/test_feats_{country}{sfx}.B.parquet", columns=["nd_oth_a", "nd_oth_b"])
     F = {k: t[k].to_numpy()[pos] for t in (b, c, bb) for k in t.column_names}
     g = np.full(len(sc), "one_missing", dtype=object)
     both = (F["hn_a"] > 0.5) & (F["hn_b"] > 0.5)

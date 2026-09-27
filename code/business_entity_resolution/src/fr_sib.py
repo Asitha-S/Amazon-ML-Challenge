@@ -40,7 +40,7 @@ def main():
     base = args[0] if args else "sub_dec3"
     clean = "--clean" in sys.argv
     out_name = sys.argv[sys.argv.index("--out") + 1] if "--out" in sys.argv else ("sub_fr_sib2" if clean else "sub_fr_sib")
-    P = BASE_PEN[base]
+    P = BASE_PEN.get(base, BASE_PEN["submission_v8"])  # any plain submission_<tag>: no base penalties
     s1n, s23n = load_country("test", "France", ["entity_id", "name_core"])
     df = Counter()
     for n in s1n["name_core"].to_numpy():
