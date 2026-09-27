@@ -1,7 +1,7 @@
-# Day 3, submission 2: v9_fr (2026-09-27)
+# Day 3, submission 2: v9_fr (2026-09-27), public LB 0.9834
 
 Files to submit (gunzip first): `candidate_pairs.tsv.gz`, `matching_results.tsv.gz` (= work/submission_v9_fr).
-Public leaderboard: [LB v9]
+**Public leaderboard: 0.9834** (previous best 0.978 = v8_fr; CV 0.9882 -> LB 0.9834, gap 0.0048).
 
 ## Model
 v9 = v8 (two-stage LightGBM, groups C + B + CE (e5-small cross-encoder), sibling features) plus a dense retrieval
