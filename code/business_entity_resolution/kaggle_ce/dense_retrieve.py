@@ -106,15 +106,18 @@ class Job:
                     if split == "train" and src == "s1":  # smoke: sampled S1 first, so the train side is exercised
                         d = pd.concat([d[d.entity_id.isin(self.sampled)], d[~d.entity_id.isin(self.sampled)]])
                     d = d.groupby("country", group_keys=False).head(a.smoke * (1 if src == "s1" else 5))
+                if a.countries:
+                    d = d[d.country.isin(a.countries.split(","))]
                 d = d.reset_index(drop=True)
                 d["text"] = prefix + d.business_name.fillna("") + " | " + d.business_address.fillna("")
-                self.rec[(split, src)] = d[["entity_id", "country", "text"]]
+                d["nl"] = ~d.business_name.fillna("").str.contains("[A-Za-z]", regex=True)  # no Latin letter
+                self.rec[(split, src)] = d[["entity_id", "country", "text", "nl"]]
                 log(f"{split} {src}: {len(d)} records {d.country.value_counts().to_dict()}")
         self._restore_from_inputs()
         # embedding work list (train first) for the global ETA
         self.todo = [(s, src, c) for s in ("train", "test") for src in ("s1", "s23")
                      for c in sorted(self.rec[(s, src)].country.unique())]
-        self.n_left = {k: int((self.rec[k[:2]].country == k[2]).sum()) for k in self.todo if not os.path.exists(self._emb(*k))}
+        self.n_left = {k: int((self.rec[k[:2]].country == k[2]).sum()) for k in self.todo if self._find(*k) is None}
         self.rate = None
         log(f"embeddings to compute: {sum(self.n_left.values())} texts in {len(self.n_left)} files "
             f"({len(self.todo) - len(self.n_left)} files reused)")
@@ -122,12 +125,15 @@ class Job:
     def _emb(self, split, src, c):
         return os.path.join(self.emb_dir, f"{split}_{src}_{c}.npy")
 
+    def _find(self, split, src, c):
+        """an existing embedding file: <out>/emb, else an attached input (read in place: no 20 GB copy)."""
+        f = self._emb(split, src, c)
+        return f if os.path.exists(f) else self.inp_emb.get(os.path.basename(f))
+
     def _restore_from_inputs(self):
-        for f in glob.glob("/kaggle/input/**/emb/*.npy", recursive=True):
-            dst = os.path.join(self.emb_dir, os.path.basename(f))
-            if not os.path.exists(dst):
-                shutil.copy(f, dst)
-                log(f"reused embedding {f}")
+        self.inp_emb = {os.path.basename(f): f for f in glob.glob("/kaggle/input/**/emb/*.npy", recursive=True)}
+        if self.inp_emb:
+            log(f"attached embeddings: {sorted(self.inp_emb)}")
 
     # ------------------------------------------------------------------ embeddings
     def _load_model(self):
@@ -140,8 +146,8 @@ class Job:
 
     def embed(self, split, src, c):
         f = self._emb(split, src, c)
-        if os.path.exists(f):
-            return np.load(f, mmap_mode="r")
+        if self._find(split, src, c):
+            return np.load(self._find(split, src, c), mmap_mode="r")
         model = self._load_model()
         d = self.rec[(split, src)]
         texts = d.text.values[(d.country == c).values]
@@ -302,6 +308,47 @@ class Job:
             f"for {len(q1)} query S1 -> {part}")
         return part
 
+    def pairs_nl(self, split, c):
+        """Second pass for names without a Latin letter (--nonlatin): forward top-K_FWD S2/S3 per query S1, kept at
+        ranks > 10 only for non-Latin candidates; every non-Latin S2/S3 -> top-K_REV S1, kept at ranks > 3 (train:
+        sampled S1). Same schema as dense_pairs (rank 0 = not in that direction)."""
+        part = os.path.join(self.part_dir, f"dense_nl_pairs_{split}_{c}.parquet")
+        if os.path.exists(part):
+            return part
+        d1, d23 = self.rec[(split, "s1")], self.rec[(split, "s23")]
+        m1, m23 = (d1.country == c).values, (d23.country == c).values
+        ids1, ids23, nl23 = d1.entity_id.values[m1], d23.entity_id.values[m23], d23.nl.values[m23]
+        E1, E23 = self.embed(split, "s1", c), self.embed(split, "s23", c)
+        n1, n23 = len(ids1), len(ids23)
+        is_s = np.fromiter((x in self.sampled for x in ids1), dtype=bool, count=n1) if split == "train" else np.ones(n1, bool)
+        q1 = np.flatnonzero(is_s)
+        kf, kr = self.a.k_fwd, self.a.k_rev
+        Vf, If = self.topk(E1[q1] if len(q1) < n1 else E1, E23, kf, f"nl fwd {split} {c}")
+        rank = np.tile(np.arange(1, kf + 1, dtype=np.int16), len(q1))
+        cand = If.ravel()
+        ok = (cand >= 0) & (rank > 10)
+        ok &= nl23[np.where(cand >= 0, cand, 0)]
+        fw = pd.DataFrame({"key": (np.repeat(q1, kf).astype(np.int64) * n23 + cand)[ok], "cos_f": Vf.ravel()[ok],
+                           "rank_fwd": rank[ok]})
+        q23 = np.flatnonzero(nl23)
+        Vr, Ir = self.topk(E23[q23], E1, kr, f"nl rev {split} {c}")
+        s1r = Ir.ravel()
+        rank = np.tile(np.arange(1, kr + 1, dtype=np.int16), len(q23))
+        ok = (s1r >= 0) & (rank > 3)
+        ok &= is_s[np.where(s1r >= 0, s1r, 0)]
+        rv = pd.DataFrame({"key": (s1r.astype(np.int64) * n23 + np.repeat(q23.astype(np.int64), kr))[ok],
+                           "cos_r": Vr.ravel()[ok], "rank_rev": rank[ok]})
+        m = fw.merge(rv, on="key", how="outer")
+        t = pa.table({"s1_id": ids1[m.key.values // n23], "cand_id": ids23[m.key.values % n23],
+                      "dense_cos": m.cos_f.fillna(m.cos_r).values.astype(np.float32),
+                      "rank_fwd": m.rank_fwd.fillna(0).values.astype(np.int16),
+                      "rank_rev": m.rank_rev.fillna(0).values.astype(np.int16)})
+        pq.write_table(t, part + ".tmp", compression="zstd")
+        os.replace(part + ".tmp", part)
+        log(f"[{split} {c}] non-Latin pairs {t.num_rows} (fwd ranks 11-{kf}: {len(fw)}, rev ranks 4-{kr} of "
+            f"{len(q23)} non-Latin S2/S3: {len(rv)}) -> {part}")
+        return part
+
     def existing(self, split):
         kp = pd.read_parquet(os.path.join(self.data, f"{split}_kept_pairs.parquet"))
         cos = np.full(len(kp), np.nan, dtype=np.float32)
@@ -326,8 +373,8 @@ class Job:
     def run(self):
         for split in ("train", "test"):
             countries = sorted(self.rec[(split, "s1")].country.unique())
-            parts = [self.pairs(split, c) for c in countries]
-            out = os.path.join(self.out, f"dense_pairs_{split}.parquet")
+            parts = [(self.pairs_nl if self.a.nonlatin else self.pairs)(split, c) for c in countries]
+            out = os.path.join(self.out, f"dense_{'nl_' if self.a.nonlatin else ''}pairs_{split}.parquet")
             w = None
             n = 0
             for p in parts:
@@ -337,7 +384,8 @@ class Job:
                 n += t.num_rows
             w.close()
             log(f"wrote {out}: {n} pairs")
-            self.existing(split)
+            if not self.a.nonlatin:
+                self.existing(split)
         log(f"done in {(time.time() - T0) / 60:.1f} min")
 
 
@@ -353,6 +401,8 @@ def main():
     ap.add_argument("--i-block", type=int, default=262144)
     ap.add_argument("--smoke", type=int, default=int(os.environ.get("DENSE_SMOKE", "0")))
     ap.add_argument("--data", default="")
+    ap.add_argument("--countries", default="")
+    ap.add_argument("--nonlatin", action="store_true", default=os.environ.get("DENSE_NONLATIN") == "1")
     ap.add_argument("--out", default="/kaggle/working" if os.path.isdir("/kaggle/working") else "dense_out")
     a, _ = ap.parse_known_args()
     log(f"args {vars(a)}")
