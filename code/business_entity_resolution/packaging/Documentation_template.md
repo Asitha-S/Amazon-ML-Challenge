@@ -260,6 +260,7 @@ is chosen when no candidate is likely) and multi-match S1 in the same way.
 | sub_dec3 (rejected) | v7 + strong decoy penalties at decoding | OOF −0.0031 | – | 0.972 |
 | v8_fr | + cross-encoder + France rules | 0.9832 / 0.9858 / 0.9845 | 0.9811 / 0.9837 * | **0.978** |
 | v9_fr | + dense retrieval channel, pruner with dense features (8.55 cands/S1) | 0.9880 / 0.9884 / 0.9882 | 0.9837 / 0.9855 * | **0.9834** |
+| sub_fr_up (probe) | v9_fr with France logit(p) + 0.5 | same as v9 (France-only change) | – | 0.9833 |
 | final | [FINAL] | [FINAL] | [FINAL] | [FINAL] |
 
 \* The cross-encoder was trained on both countries, so LOCO with the CE feature overstates transfer to France.
@@ -303,8 +304,9 @@ is chosen when no candidate is likely) and multi-match S1 in the same way.
     France pseudo-labels, one with v9's France rows. India and US rows are identical in both. The refined
     selection was used: S1 whose best candidate has p in (0.2, 0.8) excluded, at most 3 negatives per
     positive per S1 (hardest first), soft weights 0.5·(2|p − 0.5|)². Outcome: [FINAL A/B].
-- **Uncalibrated France decoding shifts** (±0.5 / +1.0 on France logit(p)): built as leaderboard probes, see
-  submission history.
+- **France decoding shift** (logit(p) + 0.5 for France before decoding; India and US rows identical): 0.9833 on the
+  public leaderboard against 0.9834 for v9_fr (−0.0001), so no shift is applied. +1.0 and −0.5 were built but not
+  submitted.
 - **Exact-duplicate propagation** and **tighter blocking cut-offs** (the pruner does better at every candidate
   budget).
 
