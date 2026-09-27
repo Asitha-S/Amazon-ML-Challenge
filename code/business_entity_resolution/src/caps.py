@@ -35,7 +35,10 @@ def trim(s1, src, p, sel):
 def main():
     tags = sys.argv[1].split(",")  # score sources for the test trim, first found wins
     sub = sys.argv[2]
-    tag = next((t for t in tags if os.path.exists(f"{WORK_DIR}/oof_{t}.parquet")), tags[-1])  # OOF check source
+    if "--oof-tag" in sys.argv:  # OOF check source (default: the first tag with an OOF file)
+        tag = sys.argv[sys.argv.index("--oof-tag") + 1]
+    else:
+        tag = next((t for t in tags if os.path.exists(f"{WORK_DIR}/oof_{t}.parquet")), tags[-1])
     out_name = sys.argv[sys.argv.index("--out") + 1] if "--out" in sys.argv else None
     gt = parse_gt(pd.read_csv(f"{DATA_DIR}/train/train_ground_truth.tsv", sep="\t", dtype=str, keep_default_na=False))
     n2 = np.array([sum(x.startswith("S2") for x in v) for v in gt.values()])
@@ -45,6 +48,7 @@ def main():
     del gt
     # OOF
     o = pd.read_parquet(f"{WORK_DIR}/oof_{tag}.parquet", columns=["s1", "cand", "c_idx", "country", "label", "p"])
+    o = o[o.country.isin(s1_table().country.unique())].reset_index(drop=True)  # labelled train countries only
     src = np.empty(len(o), dtype=object)
     for c in o.country.unique():
         ids23 = load_country("train", c, ["entity_id"])[1].entity_id.to_numpy()
