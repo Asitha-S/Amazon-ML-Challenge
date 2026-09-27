@@ -670,7 +670,14 @@ def prep_ce(t1, t23, log=print, split="train", tag=None, cols=None, has="has_ce"
     if (f, tuple(cols)) in _CE_CACHE:  # one load per process (append_features calls prep once per country / file)
         return _CE_CACHE[(f, tuple(cols))]
     import pyarrow.parquet as pq
-    t = pq.read_table(f, columns=["s1_id", "cand_id", "score"])
+    if "+" in tag:  # e.g. "e5s+lite": first file wins where both scored a pair (CEL: e5s, then CE-lite for new pairs)
+        ts = [pq.read_table(f"{WORK_DIR}/kaggle_ce/out/ce_{x}_{'train_oof' if split == 'train' else 'test'}.parquet",
+                            columns=["s1_id", "cand_id", "score"]) for x in tag.split("+")]
+        d = pd.concat([x.to_pandas() for x in ts], ignore_index=True).drop_duplicates(["s1_id", "cand_id"], keep="first")
+        t = pa.Table.from_pandas(d, preserve_index=False)
+        del ts, d
+    else:
+        t = pq.read_table(f, columns=["s1_id", "cand_id", "score"])
     a, b = _id_num(t["s1_id"]), _id_num(t["cand_id"])
     d = pd.DataFrame({"a": a, "b": b, "ce_score": t["score"].to_numpy().astype(np.float32)})
     del t
@@ -699,6 +706,9 @@ GROUPS["CE"] = dict(names=CE_COLS + ["has_ce"], fields=["entity_id"], fn=group_c
 # CE2: the second cross-encoder (paraphrase-multilingual-MiniLM-L12-v2, kernel amazon-ml-ce-mml, files ce_mml_*),
 # same columns with prefix ce2_
 CE2_COLS = ["ce2_score", "ce2_rank", "ce2_gap", "ce2_rev_gap"]
+# CEL: CE columns from e5s scores plus the CE-lite scores (kernel amazon-ml-ce-lite) of the dense-new pairs
+GROUPS["CEL"] = dict(names=CE_COLS + ["has_ce"], fields=["entity_id"], fn=group_ce, version=1,
+                     prep=lambda t1, t23, log=print, split="train": prep_ce(t1, t23, log, split, "e5s+lite"))
 GROUPS["CE2"] = dict(names=CE2_COLS + ["has_ce2"], fields=["entity_id"], fn=group_ce, version=1,
                      prep=lambda t1, t23, log=print, split="train": prep_ce(t1, t23, log, split, "mml", CE2_COLS, "has_ce2"))
 
