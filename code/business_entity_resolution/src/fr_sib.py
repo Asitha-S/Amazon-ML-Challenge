@@ -1,5 +1,6 @@
 """France-only sibling-conflict penalty on top of a DEC variant (decoding only, cached v7 test scores).
-Usage: python fr_sib.py [base=sub_dec3|sub_dec4|submission_v7] [--clean] [--out NAME]
+Usage: python fr_sib.py [base=sub_dec3|sub_dec4|submission_v7|submission_v8] [--clean] [--out NAME]
+  (scores: work/test_scored_France.parquet, i.e. the model that was rescored last; "v7" in the log = the base)
   --clean : also exclude function words, appended-word noise, common name parts (CLEAN_EXCLUDE) and place names (the
             200 most frequent tokens of test France addr_full, S1 + S2/S3); refill to 60 -> work/sub_fr_sib2/
 
@@ -25,7 +26,8 @@ from paths import WORK_DIR
 
 BASE_PEN = {"sub_dec3": dict(different=3.0, cand_addr_empty=1.5, sib=2.0, same=2.5, fr_mult=1.5),
             "sub_dec4": dict(different=1.5, cand_addr_empty=0.75, sib=1.0, same=1.25, fr_mult=1.5),
-            "submission_v7": dict(different=0.0, cand_addr_empty=0.0, sib=0.0, same=0.0, fr_mult=1.0)}
+            "submission_v7": dict(different=0.0, cand_addr_empty=0.0, sib=0.0, same=0.0, fr_mult=1.0),
+            "submission_v8": dict(different=0.0, cand_addr_empty=0.0, sib=0.0, same=0.0, fr_mult=1.0)}
 SIB_PEN, N_VOCAB, N_PLACE = 3.0, 60, 200
 CLEAN_EXCLUDE = {"de", "du", "des", "la", "le", "les", "l", "d", "and", "et", "en", "au", "aux",
                  "france", "groupe", "fils", "freres", "associes", "holding", "international", "distribution",
@@ -78,7 +80,7 @@ def main():
     sel = decode(s1, c, p)
     ids1, ids23 = s1n["entity_id"].to_numpy(), s23n["entity_id"].to_numpy()
     key = s1.astype(np.int64) * len(ids23) + c
-    in7 = np.isin(key, v7_keys("France", ids1, ids23))
+    in7 = np.isin(key, v7_keys("France", ids1, ids23, base if base.startswith("submission_") else "submission_v7"))
     n1 = len(ids1)
     k = np.bincount(s1[sel], minlength=n1)
     kb = np.bincount(s1[sel_base], minlength=n1)

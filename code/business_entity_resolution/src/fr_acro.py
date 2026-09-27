@@ -1,7 +1,9 @@
 """France acronym-conflict penalty stacked on sub_fr_sib_v7 (v7 scores + clean-vocabulary sibling_conflict -3.0).
 acronym token: 2-4 letters, not in the org vocabulary / LEGAL_SUFFIX / FR_LEGAL / honorifics, in >= 20 France S1 names.
 acro_conflict: both names have an acronym token, no acronym token shared, and orgA & orgB non-empty. Penalty 3.0.
-Gate: stop ("fallback") if acro_conflict removes more than 3,000 v7 France matches. -> work/sub_fr_acro/"""
+Gate: stop ("fallback") if acro_conflict removes more than 3,000 v7 France matches. -> work/sub_fr_acro/
+Usage: python fr_acro.py [--base submission_v7] [--sib-sub sub_fr_sib_v7] [--out sub_fr_acro]
+  (scores: work/test_scored_France.parquet; "v7" in the log = --base)"""
 import os
 import shutil
 import sys
@@ -20,6 +22,8 @@ ACRO_PEN, ACRO_MIN_DF, GATE = 3.0, 20, 3000
 
 
 def main():
+    opt = lambda k, d: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else d
+    base, sib_sub, out_name = opt("--base", "submission_v7"), opt("--sib-sub", "sub_fr_sib_v7"), opt("--out", "sub_fr_acro")
     s1n, s23n = load_country("test", "France", ["entity_id", "name_core", "addr_full"])
     df = Counter()
     for n in s1n["name_core"].to_numpy():
@@ -52,31 +56,31 @@ def main():
     p = 1 / (1 + np.exp(-(lg - ACRO_PEN * ac)))
     sel = decode(s1, c, p)
     ids1, ids23 = s1n["entity_id"].to_numpy(), s23n["entity_id"].to_numpy()
-    in7 = np.isin(s1.astype(np.int64) * len(ids23) + c, v7_keys("France", ids1, ids23))
+    in7 = np.isin(s1.astype(np.int64) * len(ids23) + c, v7_keys("France", ids1, ids23, base))
     removed_by_acro = int((in7 & sel_base & ~sel).sum())
     n1 = len(ids1)
     print(f"acro_conflict flagged {int(ac.sum())} pairs ({int((ac & in7).sum())} are v7 matches); v7 France matches "
-          f"removed by acro_conflict (vs sub_fr_sib_v7): {removed_by_acro}")
-    print(f"France matches/S1: v7 {np.bincount(s1[in7], minlength=n1).mean():.3f} | sub_fr_sib_v7 "
+          f"removed by acro_conflict (vs {sib_sub}): {removed_by_acro}")
+    print(f"France matches/S1: v7 {np.bincount(s1[in7], minlength=n1).mean():.3f} | {sib_sub} "
           f"{np.bincount(s1[sel_base], minlength=n1).mean():.3f} | sub_fr_acro {np.bincount(s1[sel], minlength=n1).mean():.3f}; "
           f"empty % {(np.bincount(s1[sel], minlength=n1) == 0).mean() * 100:.2f}")
     if removed_by_acro > GATE:
-        print(f"GATE FAIL: {removed_by_acro} > {GATE} -> fallback (submit work/sub_fr_sib_v7)")
+        print(f"GATE FAIL: {removed_by_acro} > {GATE} -> fallback (submit work/{sib_sub})")
         return
     rows = {}
     order = np.lexsort((-p[sel], s1[sel]))
     for a, b in zip(s1[sel][order], c[sel][order]):
         rows.setdefault(ids1[a], []).append(ids23[b])
     fr = set(ids1)
-    out = f"{WORK_DIR}/sub_fr_acro"
+    out = f"{WORK_DIR}/{out_name}"
     os.makedirs(out, exist_ok=True)
-    with open(f"{WORK_DIR}/sub_fr_sib_v7/matching_results.tsv", encoding="utf-8", newline="") as fi, \
+    with open(f"{WORK_DIR}/{sib_sub}/matching_results.tsv", encoding="utf-8", newline="") as fi, \
             open(f"{out}/matching_results.tsv", "w", encoding="utf-8", newline="") as fo:
         fo.write(fi.readline())
         for line in fi:
             k = line.split("\t", 1)[0]
             fo.write(f"{k}\t{','.join(rows.get(k, []))}\n" if k in fr else line)
-    shutil.copyfile(f"{WORK_DIR}/submission_v7/candidate_pairs.tsv", f"{out}/candidate_pairs.tsv")
+    shutil.copyfile(f"{WORK_DIR}/{base}/candidate_pairs.tsv", f"{out}/candidate_pairs.tsv")
     print(f"GATE PASS; wrote {out}")
 
 

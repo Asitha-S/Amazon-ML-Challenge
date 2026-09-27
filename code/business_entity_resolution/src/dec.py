@@ -56,11 +56,12 @@ def decode(s1, c, p):
     return sel
 
 
-def v7_keys(country, ids1, ids23):
+def v7_keys(country, ids1, ids23, sub="submission_v7"):
+    """(S1 row * n23 + candidate row) keys of a submission's matches for one country (default: v7)."""
     p1, p23 = pd.Index(ids1), pd.Index(ids23)
     fr = set(ids1)
     ks = []
-    with open(f"{WORK_DIR}/submission_v7/matching_results.tsv", encoding="utf-8") as f:
+    with open(f"{WORK_DIR}/{sub}/matching_results.tsv", encoding="utf-8") as f:
         next(f)
         for line in f:
             a, _, b = line.rstrip("\n").partition("\t")
