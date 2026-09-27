@@ -110,16 +110,16 @@ pairs. Upload it as a private dataset and run `kaggle_ce/dense_retrieve.py` as a
 - **Outputs:** `dense_pairs_{train,test}.parquet` and `dense_cos_existing_{train,test}.parquet`. Download both to
   `work/dense/out/`.
 
-A second, search-only pass for names without a Latin letter reuses the cached embeddings:
-`dense_retrieve.py --nonlatin` (kernel `amazon-ml-dense-nl`, with the first kernel attached).
+A second, search-only pass for names without a Latin letter (`dense_retrieve.py --nonlatin`) was measured and
+rejected (+0.012 pt recall). It is not part of the final pipeline.
 
 The recall evaluation is `python ../kaggle_ce/dense_eval.py` (under 2 GB RAM).
 
 ## 6. Dense-augmented candidates [FINAL]
 
 ```
-python build_dense.py train <country> <seed> --fwd 5 --rev 1 [--nl-fwd K --nl-rev R]   # -> train_pairs_<c>_1{0,1}
-python build_dense.py test  <country>        --fwd 5 --rev 1 [...]                      # -> test_cands/feats_<c>_d
+python build_dense.py train <country> <seed> --fwd 5 --rev 1   # -> train_pairs_<c>_1{0,1}
+python build_dense.py test  <country>        --fwd 5 --rev 1   # -> test_cands/feats_<c>_d
 ```
 
 Then append C, B and CE to the new caches (`append_features.py <g> train`, `append_features.py <g> test --suffix _d`).

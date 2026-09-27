@@ -77,7 +77,7 @@ raw TSV --prep/normalise--> records (name_core, aliases, legal suffix, phonetic 
    |                                                   |
    | TF-IDF (full / name / addr), per country          | e5-small bi-encoder (Kaggle GPU), per country
    v                                                   v
- reverse top-3 (S2/S3 -> all S1) + forward top-30   dense top-5 forward + top-1 reverse [+ non-Latin rank-50 pass]
+ reverse top-3 (S2/S3 -> all S1) + forward top-30   dense top-5 forward + top-1 reverse
  + addr top-1/5 + name top-1 within state/region     |
    \___________________ union ______________________/
                         |
@@ -118,7 +118,7 @@ raw TSV --prep/normalise--> records (name_core, aliases, legal suffix, phonetic 
 - `intfloat/multilingual-e5-small` bi-encoder: "query: name | address" for S1, "passage: name | address" for S2/S3.
 - max_len 64, fp16, mean pooling, L2-normalised; exact top-k by GPU matrix product.
 - Forward top-10 per S1 and reverse top-3 per S2/S3 record over all S1 of the country. 84.6 min on 2 × T4.
-- Kept as candidates: forward ≤ 5 or reverse ≤ 1 [FINAL: non-Latin rank-50 pass].
+- Kept as candidates: forward ≤ 5 or reverse ≤ 1.
 
 **Measured recall and size** (train, 800k sampled S1, exact candidate lists)
 
@@ -272,6 +272,8 @@ is chosen when no candidate is likely) and multi-match S1 in the same way.
 - **House-number decode shift** (+0.05 if equal, −0.05 if 1–5 apart): +0.00000.
 - **Empty-address name-only channel** (reverse top-40 by name for records with an empty address): +0.19 pt recall
   for +3–5 cands/S1, below the 0.2 pt bar.
+- **Non-Latin rank-50 dense pass** (forward ranks 11–50 to India S2/S3 names without a Latin letter, reverse ranks
+  4–50 from them): +0.012 pt recall for +0.71 cands/S1, at most +0.07 pt at about 37 cands/S1.
 - **Exact-duplicate propagation** and **tighter blocking cut-offs** (the pruner does better at every candidate
   budget).
 
