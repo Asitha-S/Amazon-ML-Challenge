@@ -1,0 +1,19 @@
+train_pairs_India_10.parquet: 4142593 pairs, 341680 positives
+train_pairs_India_11.parquet: 12439516 pairs, 1024977 positives
+train_pairs_US_10.parquet: 4173343 pairs, 342723 positives
+train_pairs_US_11.parquet: 12447331 pairs, 1027751 positives
+pruner gain (last fold): dense_rank_rev 71.2%, revgap_full 7.8%, sc_addr 6.4%, sc_name 4.5%, dense_cos 3.7%, is_dense_new 1.0%, sc_full 0.8%, rev1_full 0.7%, rk_full 0.5%, rev2_name 0.5%, rev2_full 0.4%, cand_nonlatin 0.4%
+OOF pruner done (162s)
+    setting  cands_India  pos_kept_India  recall_India  cands_US  pos_kept_US  recall_US  cands  pos_kept
+ th:0.01:12       6.0656          0.9933        0.9796    6.2021       0.9971     0.9879 6.1339    0.9952
+th:0.005:12       6.9334          0.9949        0.9813    6.9209       0.9977     0.9886 6.9271    0.9963
+th:0.005:14       7.0050          0.9950        0.9813    6.9852       0.9977     0.9886 6.9951    0.9964
+th:0.003:14       7.6938          0.9959        0.9822    7.7317       0.9983     0.9892 7.7128    0.9971
+th:0.003:16       7.7583          0.9960        0.9823    7.8089       0.9984     0.9892 7.7836    0.9972
+th:0.002:16       8.5124          0.9968        0.9831    8.5795       0.9987     0.9896 8.5459    0.9978
+ th:0.01:14       6.0859          0.9933        0.9797    6.2205       0.9971     0.9880 6.1532    0.9952
+ th:0.02:12       5.2264          0.9896        0.9760    5.4237       0.9950     0.9859 5.3251    0.9923
+      top:8       7.9999          0.9932        0.9796    8.0000       0.9953     0.9862 8.0000    0.9943
+      top:9       8.9999          0.9957        0.9821    9.0000       0.9975     0.9884 9.0000    0.9966
+     top:10       9.9999          0.9968        0.9832   10.0000       0.9983     0.9892 9.9999    0.9976
+CHOICE (best positive retention at <= 9.0 cands/S1): th:0.002:16 (8.55 cands/S1, positives kept 0.9978)

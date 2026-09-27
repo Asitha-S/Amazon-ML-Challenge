@@ -1,0 +1,9 @@
+[train India] dense-new 659061 (14242 positives), old kept sample 599432
+[train US] dense-new 412954 (10462 positives), old kept sample 600568
+[test France] dense-new 587558
+[test India] dense-new 1222240
+[test US] dense-new 492362
+train pairs 2272015 (dense-new 1072015, positives 647659, folds {0: 566490, 1: 566833, 2: 567311, 3: 571381}); test pairs 2302160; records 5389335
+  train_pairs.parquet 36 MB
+  test_pairs.parquet 33 MB
+  records.parquet 339 MB

@@ -1,0 +1,9 @@
+cleaning: excluded 29 hand-listed words + 200 top address tokens; of the 120 most frequent name tokens this removes: and, baule, bordeaux, buch, calais, cap, compagnie, de, des, developpement, du, dunkerque, escoublac, ferret, fils, france, freres, groupe, herblain, jean, la, lege, lille, maison, marie, merignac, nantes, nazaire, paul, pessac, pierre, pornic, residence, roubaix, saint, sainte, service, societe, teste, tourcoing
+France org-type vocabulary (top 60 S1 name tokens by document frequency):
+club (22672), ecole (15668), amicale (14389), comite (13832), centre (10518), union (8630), sportive (8234), college (7059), amis (6915), primaire (6716), federation (6670), pharmacie (5962), sante (5623), etablissements (5391), parents (5319), ets (5307), lycee (5097), maternelle (4981), association (4009), fetes (3847), institut (3787), anciens (3560), ehpad (3471), loisirs (3467), culturelle (2890), clinique (2780), jeunes (2738), sport (2729), groupement (2724), medical (2604), elementaire (2593), hospitalier (2443), foyer (2438), culture (2289), section (2164), deleves (2118), collectif (1938), team (1663), chasse (1564), gestion (1546), danse (1426), patrimoine (1407), musique (1405), communale (1342), services (1229), theatre (1151), cercle (1100), conseil (1036), atelier (1006), publique (963), soins (937), defense (918), nationale (908), sapeurs (878), notre (848), tennis (802), culturel (792), dame (764), departemental (732), sportif (728)
+
+kept France pairs 2436087; sibling_conflict flagged 236230 (9.70%); among v7 France matches 11175 (1.36%)
+France matches/S1: v7 3.175 | submission_v9 3.175 | sub_fr_sib_v9 3.155
+France empty %:    v7 5.85 | submission_v9 5.85 | sub_fr_sib_v9 5.97
+v7 France matches removed: 5274 in total (5221 flagged sibling_conflict); vs submission_v9: 5274 removed, 52 added
+wrote C:\amazon ml\student_resource\work/sub_fr_sib_v9 (base submission_v9; India/US rows copied)
