@@ -127,7 +127,8 @@ raw TSV --prep/normalise--> records (name_core, aliases, legal suffix, phonetic 
 | sparse blocking (CONFIG) | 39.8 | 40.5 | 0.9760 | 0.9833 |
 | + dense (fwd ≤ 5, rev ≤ 1) | +1.65 | +1.03 | **0.9863** | **0.9908** |
 | + dense (fwd ≤ 10, rev ≤ 3), for reference | +12.7 | +11.0 | 0.9884 | 0.9920 |
-| after pruner [FINAL] | [FINAL] | [FINAL] | [FINAL] | [FINAL] |
+| after the pruner with dense features (th:0.002:16), v9 | 8.51 | 8.58 | **0.9831** | **0.9896** |
+| after the sparse-only pruner (th:0.01:12), v8, for reference | 6.48 | 6.47 | 0.9653 | 0.9793 |
 
 Dense recovers:
 - **India:** 54% of the blocking misses whose names share no token (transliteration) and 77% of those whose names
@@ -140,8 +141,12 @@ Dense recovers:
 
 **How true matches were not lost:**
 - The blocker mix was chosen on recall (no blocker was removed if it met the marginal rule).
-- The pruner is trained out-of-fold, and its threshold was chosen on the final F0.5 (th:0.01:12 kept 99.25% of
-  blocked positives on train). Only 3 of the 1.73M test S1 have no candidate at all.
+- The pruner (50-tree LightGBM) is trained out-of-fold on blocking and dense signals: cosines, ranks, reverse top-2,
+  hit flags, dense cosine and dense ranks. Its most important feature is the dense reverse rank (71% of gain).
+  The setting was chosen for the best positive retention at ≤ 9 kept cands/S1: th:0.002:16 (score ≥ 0.002, 1–16
+  per S1) keeps 8.55 cands/S1 and 99.78% of the positives among the candidates. v8's sparse-only pruner kept
+  99.25% at 6.48.
+- Only 3 of the 1.73M test S1 have no candidate at all (v8).
 
 ---
 
@@ -177,7 +182,9 @@ other), plus address difference counts.
 **Group CE:** the cross-encoder probability, its rank among the S1's candidates, the gap to the S1's best, and the
 gap to the candidate's best over its S1s.
 
-**Group DI:** dense cosine, dense forward and reverse ranks, is-dense-new, a non-Latin-name flag [FINAL].
+**Group DI:** dense cosine, dense forward and reverse ranks, is-dense-new (the pair came only from dense retrieval),
+candidate name without a Latin letter. These columns are stored in the candidate cache and are used by both the
+pruner and the model.
 
 **Stage 2 (collective):**
 - The stage-1 probability p1, and its max, gap, rank, sum and counts above 0.5 and 0.9 within the S1.
@@ -245,11 +252,12 @@ is chosen when no candidate is likely) and multi-match S1 in the same way.
 | v7 + France rules (sub_fr_acro) | v7 + sibling / acronym rules | same as v7 | same as v7 | 0.974 (+0.0001) |
 | sub_dec3 (rejected) | v7 + strong decoy penalties at decoding | OOF −0.0031 | – | 0.972 |
 | v8_fr | + cross-encoder + France rules | 0.9832 / 0.9858 / 0.9845 | 0.9811 / 0.9837 * | **0.978** |
+| v9_fr | + dense retrieval channel, pruner with dense features (8.55 cands/S1) | 0.9880 / 0.9884 / 0.9882 | 0.9837 / 0.9855 * | [LB v9] |
 | final | [FINAL] | [FINAL] | [FINAL] | [FINAL] |
 
 \* The cross-encoder was trained on both countries, so LOCO with the CE feature overstates transfer to France.
 
-- **F0.5 (macro), best validation:** [FINAL] (v8: 0.9845).
+- **F0.5 (macro), best validation:** [FINAL] (v9: 0.9882; v8: 0.9845).
 - **Common false positives:**
   - sibling businesses at the same address (same base name, different organisation type or branch);
   - generic names ("Sharma Traders") with truncated addresses;
