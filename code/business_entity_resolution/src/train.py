@@ -1,7 +1,7 @@
 """Two-stage LightGBM on the cached training pairs (build_pairs.py + append_features.py). Usage:
     python train.py [--cv] [--loco] [--final] [--groups C,B] [--group-version B=3] [--prune SETTING] [--sib] [--tag T]
                     [--pattern GLOB] [--ce2] [--lgb num_leaves=255,min_data_in_leaf=50,learning_rate=0.05]
-                    [--rounds-mult 2] [--prune-dense]
+                    [--rounds-mult 2] [--prune-dense] [--pseudo-loco]
 
 One fold assignment (GroupKFold by S1, 4 folds) is computed once on all pairs and reused everywhere.
   --cv    : stage-1 OOF over the 4 folds; stage 2 trained on OOF p1 (4 folds); isotonic calibration fitted
@@ -16,6 +16,8 @@ One fold assignment (GroupKFold by S1, 4 folds) is computed once on all pairs an
   --sib   : add the stage-2 sibling-support features (siblings.py).
   --ce2   : add the stage-2 cross-encoder collective features (model.STAGE2_CE; needs group CE).
   --lgb / --rounds-mult : override LightGBM parameters of both stages / multiply R1 and R2.
+  --pseudo-loco : LOCO US -> India only, then the same with confident India pairs (p >= 0.99 / <= 0.01, weight 0.5)
+                  added to the US training set (France pseudo-label proxy); results loco_India / loco_pl_India.
   --prune-dense : the pruner also uses the dense columns (features.DENSE_INFILE) of the dense-augmented caches
                   (build_dense.py: train_pairs_<country>_1[01]); models remember prune_feats and cands_suffix "_d".
 Fixed round counts (R1, R2) at lr 0.1 so that every configuration is trained identically.
@@ -204,11 +206,13 @@ def fill_stage2(D, rows, p1, sib=None):
             D.X[rows, o + j] = S[c].values
 
 
-def oof_two_stage(D, rows, sib=None, tag=""):
-    """Stage-1 OOF p1 and stage-2 OOF p2 over `rows` using the global folds restricted to them."""
+def oof_two_stage(D, rows, sib=None, tag="", y=None, w=None):
+    """Stage-1 OOF p1 and stage-2 OOF p2 over `rows` using the global folds restricted to them.
+    y / w: training labels / sample weights (default D.y, unweighted; --pseudo-loco passes pseudo-labels)."""
     k1 = len(D.feats1)
+    y = D.y if y is None else y
     mem(f"{tag} before stage-1 Dataset")
-    ds1 = lgb.Dataset(D.X[:, :k1], D.y, free_raw_data=True, params={"max_bin": PARAMS["max_bin"]}).construct()
+    ds1 = lgb.Dataset(D.X[:, :k1], y, weight=w, free_raw_data=True, params={"max_bin": PARAMS["max_bin"]}).construct()
     mem(f"{tag} after stage-1 Dataset")
     p1 = np.zeros(len(D.y))
     for i in range(N_FOLDS):
@@ -222,7 +226,7 @@ def oof_two_stage(D, rows, sib=None, tag=""):
     del ds1
     fill_stage2(D, rows, p1[rows], sib)
     k2 = D.X.shape[1]
-    ds2 = lgb.Dataset(D.X, D.y, free_raw_data=True, params={"max_bin": PARAMS["max_bin"]}).construct()
+    ds2 = lgb.Dataset(D.X, y, weight=w, free_raw_data=True, params={"max_bin": PARAMS["max_bin"]}).construct()
     p2 = np.zeros(len(D.y))
     for i in range(N_FOLDS):
         tr, te = rows[D.fold[rows] != i], rows[D.fold[rows] == i]
@@ -306,27 +310,51 @@ def main():
                       "c_idx": D.local[rows_all, 1], "country": D.ctry[rows_all], "fold": D.fold[rows_all],
                       "label": D.y[rows_all], "p1": p1[rows_all].astype(np.float32), "p2": p2[rows_all].astype(np.float32),
                       "p": p[rows_all].astype(np.float32)}).to_parquet(f"{WORK_DIR}/oof_{tag}.parquet", index=False)
-    if "--loco" in args:
-        for tr_c, te_c in (("US", "India"), ("India", "US")):
+    def loco_fit(rows_fit, rte, rcal, tag_, y=None, w=None):
+        """Two-stage fit on rows_fit (labels y, weights w), isotonic on the OOF p2 of rcal (true labels), scores rte."""
+        yy = D.y if y is None else y
+        p1, p2 = oof_two_stage(D, rows_fit, sib, tag_, y=yy, w=w)
+        cal = IsotonicRegression(out_of_bounds="clip", y_min=0.0, y_max=1.0).fit(p2[rcal], D.y[rcal])
+        k1 = len(D.feats1)
+        ds1 = lgb.Dataset(D.X[:, :k1], yy, weight=w, free_raw_data=True, params={"max_bin": PARAMS["max_bin"]}).construct()
+        m1 = train_rows(ds1, rows_fit, R1)
+        del ds1
+        fill_stage2(D, rows_fit, p1[rows_fit], sib)
+        ds2 = lgb.Dataset(D.X, yy, weight=w, free_raw_data=True, params={"max_bin": PARAMS["max_bin"]}).construct()
+        m2 = train_rows(ds2, rows_fit, R2)
+        del ds2
+        q1 = predict(m1, D.X, rte, k1)
+        fill_stage2(D, rte, q1, sib)
+        q = np.zeros(len(D.y))
+        q[rte] = cal.predict(predict(m2, D.X, rte, D.X.shape[1]))
+        return q
+
+    if "--loco" in args or "--pseudo-loco" in args:
+        pairs = (("US", "India"), ("India", "US")) if "--loco" in args else (("US", "India"),)
+        for tr_c, te_c in pairs:
             t = time.time()
             rtr = rows_all[D.ctry[rows_all] == tr_c]
             rte = rows_all[D.ctry[rows_all] == te_c]
-            p1, p2 = oof_two_stage(D, rtr, sib, f"loco {tr_c}->{te_c}")
-            cal = IsotonicRegression(out_of_bounds="clip", y_min=0.0, y_max=1.0).fit(p2[rtr], D.y[rtr])
-            k1 = len(D.feats1)
-            ds1 = lgb.Dataset(D.X[:, :k1], D.y, free_raw_data=True, params={"max_bin": PARAMS["max_bin"]}).construct()
-            m1 = train_rows(ds1, rtr, R1)
-            del ds1
-            fill_stage2(D, rtr, p1[rtr], sib)
-            ds2 = lgb.Dataset(D.X, D.y, free_raw_data=True, params={"max_bin": PARAMS["max_bin"]}).construct()
-            m2 = train_rows(ds2, rtr, R2)
-            del ds2
-            q1 = predict(m1, D.X, rte, k1)
-            fill_stage2(D, rte, q1, sib)
-            q = np.zeros(len(D.y))
-            q[rte] = cal.predict(predict(m2, D.X, rte, D.X.shape[1]))
+            q = loco_fit(rtr, rte, rtr, f"loco {tr_c}->{te_c}")
             results[f"loco_{te_c}"] = evaluate(D, rte, q, f"LOCO train {tr_c} -> {te_c}", countries=[te_c])[te_c]
             log(f"  LOCO {tr_c}->{te_c} done ({time.time() - t:.0f}s)")
+            if "--pseudo-loco" in args and tr_c == "US":
+                # France pseudo-label proxy: confident target-country pairs (p >= 0.99 -> 1, p <= 0.01 -> 0, weight
+                # 0.5) join the source training set; retrain; re-score the target country (calibration: source only)
+                t = time.time()
+                pl = rte[(q[rte] >= 0.99) | (q[rte] <= 0.01)]
+                y2 = D.y.copy()
+                y2[pl] = (q[pl] >= 0.99).astype(D.y.dtype)
+                w = np.ones(len(D.y), dtype=np.float32)
+                w[pl] = 0.5
+                wrong = int((y2[pl] != D.y[pl]).sum())
+                log(f"  pseudo-labels: {len(pl)} of {len(rte)} {te_c} pairs ({int(y2[pl].sum())} positive), "
+                    f"{wrong} disagree with the true labels ({wrong / max(1, len(pl)):.2%})")
+                q2 = loco_fit(np.sort(np.concatenate([rtr, pl])), rte, rtr, f"pl {tr_c}->{te_c}", y=y2, w=w)
+                r = evaluate(D, rte, q2, f"LOCO+pseudo-labels train {tr_c} -> {te_c}", countries=[te_c])[te_c]
+                results[f"loco_pl_{te_c}"] = r
+                log(f"  pseudo-label proxy: {te_c} {results[f'loco_{te_c}']['f']:.4f} -> {r['f']:.4f} "
+                    f"({r['f'] - results[f'loco_{te_c}']['f']:+.4f}; GO needs >= +0.002) ({time.time() - t:.0f}s)")
     if "--final" in args:
         # cv_p1 / cv_p2 are the CV OOF predictions over rows_all
         k1 = len(D.feats1)
