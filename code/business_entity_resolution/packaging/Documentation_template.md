@@ -1,7 +1,7 @@
 # ML Challenge 2026: Business Entity Resolution Solution
 
 **Team Name:** HAC-V
-**Team Members:** [MEMBERS]
+**Team Members:** M Charulatha (team leader), Asitha Srithar, Nukavarapu Hema Harika, Tumati Vasatha Lakshmi
 **Submission Date:** 2026-09-27
 
 Final model: **v9 + France self-training blend + per-source caps** (file `submission_v9blend_fr_caps`).
