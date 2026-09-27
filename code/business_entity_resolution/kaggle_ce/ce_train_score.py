@@ -158,6 +158,10 @@ class Job:
 
     # ------------------------------------------------------------- phases
     def phases(self):
+        ph = self._phases()
+        return [x for x in ph if not (self.a.no_oof and x[0] in ("oofA", "oofB"))]
+
+    def _phases(self):
         return [("trainA", self.p_train, dict(folds=[0, 1], name="A", seed=1)),
                 ("oofA", self.p_score, dict(model="A", which="train", folds=[2, 3])),
                 ("testA", self.p_score, dict(model="A", which="test")),
@@ -185,16 +189,18 @@ class Job:
         log(f"[train{name}] {len(rows)} pairs (folds {folds}, positives {int(self.tr.label.values[rows].sum())}), "
             f"{n_steps} steps of {bs}")
         y_all = torch.tensor(self.tr.label.values, dtype=torch.float32)
-        lossf = torch.nn.BCEWithLogitsLoss()
+        # optional per-pair sample weights (column w, e.g. pseudo-labels); default 1
+        w_all = torch.tensor(self.tr.w.values if "w" in self.tr.columns else np.ones(len(self.tr)), dtype=torch.float32)
+        lossf = torch.nn.BCEWithLogitsLoss(reduction="none")
         m.train()
         t0, t_ck, t_log = time.time(), time.time(), time.time()
         for step in range(start, n_steps):
             idx = rows[step * bs:(step + 1) * bs]
             enc = self.encode(self.tr, idx)
-            y = y_all[idx].to(self.dev)
+            y, wb = y_all[idx].to(self.dev), w_all[idx].to(self.dev)
             with torch.autocast(device_type=self.dev.type, dtype=torch.float16, enabled=self.dev.type == "cuda"):
                 logit = m(**enc).logits.squeeze(-1)
-                loss = lossf(logit.float(), y)
+                loss = (lossf(logit.float(), y) * wb).sum() / wb.sum().clamp(min=1e-6)
             opt.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
             scaler.step(opt)
@@ -301,6 +307,7 @@ def main():
     ap.add_argument("--lr", type=float, default=2e-5)
     ap.add_argument("--neg-ratio", type=float, default=3.0)
     ap.add_argument("--train-max", type=int, default=0, help="cap on training pairs per model (0 = all)")
+    ap.add_argument("--no-oof", action="store_true", help="skip the OOF scoring phases (test scores only)")
     ap.add_argument("--ckpt-min", type=float, default=30.0)
     ap.add_argument("--smoke", type=int, default=int(os.environ.get("CE_SMOKE", "0")),
                     help="use only this many train S1 (and 5x test pairs) to test every phase quickly")
