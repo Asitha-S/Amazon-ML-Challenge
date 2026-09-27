@@ -191,6 +191,21 @@ listed, US 5) plus digit-lookalike typos (6lobal, 8alaji); test France: farmacie
   work/kaggle_ce/out/ce_<tag>_{train_oof,test}.parquet. Use: download the outputs there, then
   `append_features.py CE` for train and test, then `train.py --groups ...,CE`. Not trained yet.
 
+### 2026-09-27: dense retrieval integration (v9)
+- Kernel amazon-ml-dense (dense_retrieve.py, e5-small bi-encoder, 2 x T4, 84.6 min). dense_eval.py (train, 800k S1):
+  blocking recall India 0.9760 / US 0.9833; + dense fwd<=5 rev<=1: 0.9863 / 0.9908 (+1.03 / +0.76 pt) at +1.65 / +1.03
+  cands/S1; fwd<=10 rev<=3: +1.24 / +0.88 pt at +12.7 / +11.0. GO (rule: +0.8 pt India or +0.5 pt US).
+- Rejected: non-Latin rank-50 pass (nl_eval.py: +0.012 pt at +0.71 cands/S1), empty-address name channel
+  (empty_channel.py: +0.19 pt pooled at +3-5 cands/S1), house-number decode shift (+0.00000).
+- build_dense.py -> train_pairs_<c>_1{0,1} (dense-new: India 164k + 495k, US 102k + 311k; new positives 3,671 /
+  10,571 / 2,643 / 7,819) and test_cands/feats_<c>_d (dense-new France 588k +2.26/S1, India 1.22M +1.51, US 492k +0.74).
+  Dense columns in the cache (group DI); pruner with dense features (train.py --prune-dense).
+- prune_dense_eval.py: th:0.002:16 = 8.55 cands/S1, positives kept 0.9978, recall after pruning India 0.9831 / US 0.9896
+  (v8 at th:0.01:12: 0.9653 / 0.9793). Pruner gain: dense_rank_rev 71%.
+- CE-lite (kernel amazon-ml-ce-lite, export_celite.py: 1.07M dense-new train pairs + 1.2M kept sample, v9 folds;
+  2.30M dense-new test pairs): CE scores for the dense-new pairs -> group CEL (e5s + lite) for v10.
+- Stopping a background chain with TaskStop leaves the inner script running: kill leftover PIDs (ps -ef).
+
 ### Submission log
 | version | date | model | cands/S1 (Fr / In / US) | pred/S1 (Fr / In / US) | empty % (Fr / In / US) | files | CV | public LB |
 |---|---|---|---|---|---|---|---|---|
