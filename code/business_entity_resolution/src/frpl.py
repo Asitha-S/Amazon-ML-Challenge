@@ -1,5 +1,7 @@
 """France pseudo-labels (gated by train.py --pseudo-loco).
   python frpl.py build --scored-tag TAG --groups C,B,CE[,...] [--cands-suffix _d] [--hi 0.99 --lo 0.01 --weight 0.5]
+      [--plain]   (default = refined selection: S1 with best p in (0.2, 0.8) excluded, negatives capped at 3:1 per S1
+                   keeping the hardest, soft weight 0.5 * (2|p - 0.5|)^2; --plain: flat weight 0.5)
       Confident France test pairs of model TAG (work/test_scored_France_<TAG>.parquet: p >= hi -> label 1, p <= lo ->
       label 0) -> work/train_pairs_France_20.parquet (+ _s1.parquet, + one sidecar per appended group), with the same
       columns as a training cache (blocking columns and block-group features over the FULL candidate list, base
@@ -34,17 +36,38 @@ def build():
     sc = pd.read_parquet(f"{WORK_DIR}/test_scored_France_{tag}.parquet")
     conf = sc[(sc.p >= hi) | (sc.p <= lo)].copy()
     conf["label"] = (conf.p >= hi).astype(np.int8)
+    conf["w"] = np.float32(wt)
+    print(f"hard thresholds: {len(conf)} pairs ({int(conf.label.sum())} pos, {int((conf.label == 0).sum())} neg) "
+          f"of {len(sc)} scored, {conf.s1_idx.nunique()} S1")
+    if "--plain" not in sys.argv:  # refined selection (default)
+        # 1. ambiguous entities out: S1 whose best candidate has p in (0.2, 0.8)
+        best = sc.groupby("s1_idx").p.max()
+        amb = best.index[(best > 0.2) & (best < 0.8)]
+        conf = conf[~conf.s1_idx.isin(amb)]
+        print(f"  - {len(amb)} ambiguous S1 (best p in (0.2, 0.8)) excluded -> {len(conf)} pairs "
+              f"({int(conf.label.sum())} pos, {int((conf.label == 0).sum())} neg)")
+        # 2. balance: at most 3 negatives per positive per S1 (at least 3 kept), the hardest (highest p) first
+        npos = conf.groupby("s1_idx").label.transform("sum")
+        cap = np.maximum(3 * npos, 3)
+        neg_rank = conf[conf.label == 0].groupby("s1_idx").p.rank(ascending=False, method="first")
+        keep = (conf.label == 1) | (neg_rank.reindex(conf.index).fillna(np.inf) <= cap)
+        conf = conf[keep.values]
+        print(f"  - negatives capped at 3:1 per S1 (>= 3 kept, hardest first) -> {len(conf)} pairs "
+              f"({int(conf.label.sum())} pos, {int((conf.label == 0).sum())} neg)")
+        # 3. soft weights by confidence: 0.5 * (2 |p - 0.5|)^2 (0.99 -> 0.48, 0.999 -> 0.50)
+        conf["w"] = (wt * (2 * np.abs(conf.p.values - 0.5)) ** 2).astype(np.float32)
+        print(f"  - soft weights: mean {conf.w.mean():.3f}, min {conf.w.min():.3f}")
     cp = f"{WORK_DIR}/test_cands_France{sfx}.parquet"
     cands = add_block_group_features(pq.read_table(cp).to_pandas())  # group features over the full candidate list
     cands["pos"] = np.arange(len(cands))
-    sel = cands.merge(conf[["s1_idx", "c_idx", "label"]], on=["s1_idx", "c_idx"], how="inner")
+    sel = cands.merge(conf[["s1_idx", "c_idx", "label", "w"]], on=["s1_idx", "c_idx"], how="inner")
     pos = sel.pos.values
     order = np.argsort(pos)
     sel, pos = sel.iloc[order].reset_index(drop=True), pos[order]
     feats = pq.read_table(cache.group_path(cp, "base", "test")).take(pa.array(pos)).to_pandas()
-    df = pd.concat([sel.drop(columns=["pos"]), feats], axis=1)
+    df = pd.concat([sel.drop(columns=["pos", "w"]), feats], axis=1)
     df = add_string_group_features(df)
-    df["pl_weight"] = np.float32(wt)
+    df["pl_weight"] = sel["w"].values.astype(np.float32)
     for c in df.columns:
         if df[c].dtype == bool:
             df[c] = df[c].astype(np.int8)
