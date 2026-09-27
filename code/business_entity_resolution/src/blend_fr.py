@@ -1,6 +1,6 @@
-"""France-only logit blend of two models (decoding only). Usage: python blend_fr.py TAG_A TAG_B OUT
+"""France-only logit blend of two models (decoding only). Usage: python blend_fr.py TAG_A TAG_B OUT [--w W]   (W = weight of TAG_B, default 0.5)
 Over TAG_A's kept France pairs (work/test_scored_France_<TAG_A>.parquet; candidate file = submission_<TAG_A>'s):
-p = sigmoid((logit(p_A) + logit(p_B)) / 2), p_B from work/test_scored_France_<TAG_B>.parquet (pairs TAG_B did not keep use
+p = sigmoid((1 - W) * logit(p_A) + W * logit(p_B)), p_B from work/test_scored_France_<TAG_B>.parquet (pairs TAG_B did not keep use
 p_A) -> work/test_scored_France_<OUT>.parquet; then France rules (fr_sib --clean, fr_acro; shift 0) on submission_<TAG_A>
 (India / US rows and the candidate file copied byte for byte) -> work/<OUT>/, per-source caps -> work/<OUT>_caps/,
 validate --check-ids and check_subset."""
@@ -24,13 +24,14 @@ def logit(p):
 
 def main():
     a, b, out = sys.argv[1:4]
+    w = float(sys.argv[sys.argv.index("--w") + 1]) if "--w" in sys.argv else 0.5
     A = pd.read_parquet(f"{WORK_DIR}/test_scored_France_{a}.parquet")
     B = pd.read_parquet(f"{WORK_DIR}/test_scored_France_{b}.parquet").rename(columns={"p": "pb"})
     m = A.merge(B, on=["s1_idx", "c_idx"], how="left")
     hit = m.pb.notna().values
     pb = np.where(hit, m.pb.values, m.p.values)
-    m["p"] = (1 / (1 + np.exp(-(logit(m.p.values) + logit(pb)) / 2))).astype(np.float32)
-    print(f"France {a} pairs {len(A)}: {int(hit.sum())} also kept by {b}; corr {np.corrcoef(A.p.values[hit], pb[hit])[0, 1]:.4f}")
+    m["p"] = (1 / (1 + np.exp(-((1 - w) * logit(m.p.values) + w * logit(pb))))).astype(np.float32)
+    print(f"weight {b} {w:.2f}; France {a} pairs {len(A)}: {int(hit.sum())} also kept by {b}; corr {np.corrcoef(A.p.values[hit], pb[hit])[0, 1]:.4f}")
     m[["s1_idx", "c_idx", "p"]].to_parquet(f"{WORK_DIR}/test_scored_France_{out}.parquet", index=False)
     env = dict(os.environ, DEC_CANDS_SUFFIX=os.environ.get("DEC_CANDS_SUFFIX", "_d"))
     src = os.path.dirname(os.path.abspath(__file__))
