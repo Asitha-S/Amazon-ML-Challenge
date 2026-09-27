@@ -701,3 +701,53 @@ GROUPS["CE"] = dict(names=CE_COLS + ["has_ce"], fields=["entity_id"], fn=group_c
 CE2_COLS = ["ce2_score", "ce2_rank", "ce2_gap", "ce2_rev_gap"]
 GROUPS["CE2"] = dict(names=CE2_COLS + ["has_ce2"], fields=["entity_id"], fn=group_ce, version=1,
                      prep=lambda t1, t23, log=print, split="train": prep_ce(t1, t23, log, split, "mml", CE2_COLS, "has_ce2"))
+
+
+# ================================================================ group DENSE: bi-encoder similarity (Kaggle dense run)
+# kaggle_ce/dense_retrieve.py (multilingual-e5-small, query/passage, mean pooling) -> work/dense/out/:
+#   dense_cos_existing_<split>.parquet : cosine of every kept pair; dense_pairs_<split>.parquet : dense top-k pairs
+# dense_rank_fwd: rank of the candidate in the S1's dense top-10 (11 = not in it); dense_rank_rev: rank of the S1 in
+# the candidate's top-3 over all S1 of the country (4 = not in it). Pairs without a cosine get NaN.
+DENSE_COLS = ["dense_cos", "dense_rank_fwd", "dense_rank_rev"]
+_DENSE_CACHE = {}
+
+
+def prep_dense(t1, t23, log=print, split="train"):
+    import pyarrow.parquet as pq
+    from paths import WORK_DIR
+    if split in _DENSE_CACHE:
+        return _DENSE_CACHE[split]
+    d = f"{WORK_DIR}/dense/out"
+    e = pq.read_table(f"{d}/dense_cos_existing_{split}.parquet")
+    ek = _pair_key(e["s1_id"], e["cand_id"])
+    ecos = e["dense_cos"].to_numpy().astype(np.float32)
+    del e
+    p = pq.read_table(f"{d}/dense_pairs_{split}.parquet")
+    pk = _pair_key(p["s1_id"], p["cand_id"])
+    pf, pr, pc_ = p["rank_fwd"].to_numpy(), p["rank_rev"].to_numpy(), p["dense_cos"].to_numpy().astype(np.float32)
+    del p
+    key = np.concatenate([ek, pk])
+    cos = np.concatenate([ecos, pc_])
+    rf = np.concatenate([np.zeros(len(ek), np.int8), pf])
+    rr = np.concatenate([np.zeros(len(ek), np.int8), pr])
+    df = pd.DataFrame({"key": key, "cos": cos, "rf": rf, "rr": rr})
+    df = df.groupby("key", sort=True).agg(cos=("cos", "max"), rf=("rf", "max"), rr=("rr", "max"))
+    ctx = dict(key=df.index.values, dense_cos=df.cos.values.astype(np.float32),
+               dense_rank_fwd=np.where(df.rf.values > 0, df.rf.values, 11).astype(np.float32),
+               dense_rank_rev=np.where(df.rr.values > 0, df.rr.values, 4).astype(np.float32))
+    log(f"    DENSE {split}: {len(ek)} kept-pair cosines ({int(np.isfinite(ecos).sum())} finite), {len(pk)} dense pairs")
+    _DENSE_CACHE[split] = ctx
+    return ctx
+
+
+def group_dense(A, B, ctx):
+    key = _pair_key(A["entity_id"], B["entity_id"])
+    pos = np.minimum(np.searchsorted(ctx["key"], key), len(ctx["key"]) - 1)
+    hit = ctx["key"][pos] == key
+    out = {c: np.where(hit, ctx[c][pos], np.nan).astype(np.float32) for c in DENSE_COLS}
+    for c, k in (("dense_rank_fwd", 11), ("dense_rank_rev", 4)):
+        out[c] = np.where(np.isnan(out[c]) & np.isfinite(out["dense_cos"]), k, out[c]).astype(np.float32)
+    return out
+
+
+GROUPS["DENSE"] = dict(names=DENSE_COLS, fields=["entity_id"], fn=group_dense, prep=prep_dense, version=1)
