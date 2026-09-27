@@ -1,4 +1,6 @@
-# Day 3, submission 1: v8_fr (2026-09-27)
+# Day 3, submission 1: v8_fr (2026-09-27), public LB 0.978
+
+**Public leaderboard: 0.978** (previous best 0.974; v2 0.971).
 
 Files to submit (gunzip first): `candidate_pairs.tsv.gz`, `matching_results.tsv.gz` (= work/submission_v8_fr).
 
