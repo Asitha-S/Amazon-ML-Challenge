@@ -32,7 +32,7 @@ import siblings
 from blocking import BLOCKER_COLS, block_country, load_country
 from features import compute_features, FEATURE_NAMES, FIELDS, GROUPS
 from model import add_block_group_features, add_string_group_features, add_stage2_features, assign_unique, \
-    decode_sets, STAGE2_EXTRA
+    decode_sets, STAGE2_CE, STAGE2_EXTRA, stage2_ce_features
 from paths import WORK_DIR, OUT_DIR
 
 CHUNK_S1 = 50_000
@@ -141,10 +141,18 @@ def score_rows(sub, F, models, t23=None):
     st2 = add_stage2_features(pd.DataFrame({"s1_idx": sub["s1_idx"].values}), p1)
     for j, c in enumerate(STAGE2_EXTRA):
         X[:, k1 + j] = st2[c].values
+    o = k1 + len(STAGE2_EXTRA)
     if models.get("sib"):
         S = siblings.sib_core(sub["s1_idx"].values, sub["c_idx"].values, p1, t23)
         for j, c in enumerate(siblings.SIB_NAMES):
-            X[:, k1 + len(STAGE2_EXTRA) + j] = S[c].values
+            X[:, o + j] = S[c].values
+        o += len(siblings.SIB_NAMES)
+    if models.get("ce2"):
+        S = stage2_ce_features(sub["s1_idx"].values, p1, F["ce_score"].values)
+        for j, c in enumerate(STAGE2_CE):
+            X[:, o + j] = S[c].values
+        o += len(STAGE2_CE)
+    assert o == len(feats2), (o, len(feats2))
     p2 = models["m2"].predict(X)
     return models["cal"].predict(p2).astype(np.float32)
 

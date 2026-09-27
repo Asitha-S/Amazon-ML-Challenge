@@ -50,6 +50,39 @@ def add_group_features(df):
     return add_string_group_features(add_block_group_features(df))
 
 
+STAGE2_CE = ["ce_oth_max", "ce_minus_oth", "ce_n09"]
+CE_SIB_P1 = 0.7
+
+
+def stage2_ce_features(s1, p1, ce):
+    """Stage-2 cross-encoder collective features (train.py --ce2 / predict.py), per pair of complete S1 groups:
+    ce_oth_max   max ce_score among the S1's OTHER candidates with p1 >= 0.7 (NaN if none)
+    ce_minus_oth ce_score - ce_oth_max
+    ce_n09       number of the S1's candidates with ce_score >= 0.9 (NaN ce_score counts as below)"""
+    s1, p1, ce = np.asarray(s1), np.asarray(p1), np.asarray(ce, dtype=np.float64)
+    n = len(s1)
+    q = np.where((p1 >= CE_SIB_P1) & np.isfinite(ce), ce, -np.inf)
+    order = np.lexsort((-q, s1))
+    ss, qs = s1[order], q[order]
+    start = np.r_[True, ss[1:] != ss[:-1]]
+    gid = np.cumsum(start) - 1
+    first = np.flatnonzero(start)
+    top1 = qs[first]
+    has2 = np.r_[first[1:], n] - first >= 2
+    top2 = np.where(has2, qs[np.minimum(first + 1, n - 1)], -np.inf)
+    g = np.empty(n, dtype=np.int64)
+    g[order] = gid
+    is_top = np.zeros(n, dtype=bool)
+    is_top[order[first]] = True
+    oth = np.where(is_top, top2[g], top1[g])
+    oth = np.where(np.isfinite(oth), oth, np.nan)
+    hi = np.nan_to_num(ce, nan=0.0) >= 0.9
+    cnt = np.zeros(len(first))
+    np.add.at(cnt, g, hi)
+    return pd.DataFrame({"ce_oth_max": oth.astype(np.float32), "ce_minus_oth": (ce - oth).astype(np.float32),
+                         "ce_n09": cnt[g].astype(np.float32)})
+
+
 def add_stage2_features(df, p1):
     """Group-relative features of the stage-1 probability within each S1's candidate list."""
     df["p1"] = p1.astype(np.float32)

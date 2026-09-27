@@ -283,15 +283,16 @@ ALIAS_KEYWORDS = {"dba", "aka", "fka", "formerly", "known", "nee", "née"}
 _LEGAL3 = sorted(s for s in LEGAL_SUFFIX if len(s) >= 3)
 
 
-def appended_ratios(names1, names23, R=None):
+def appended_ratios(names1, names23, R=None, min_df23=None):
     """Unsupervised per split + country: {token: ratio} for tokens with (df23 / n23) / (df1 / n1 + EPS) >= R,
     df23 >= MIN_DF23, not purely digits (document frequencies of name_full tokens; no labels)."""
     R = APPENDED_R if R is None else R
+    min_df23 = APPENDED_MIN_DF23 if min_df23 is None else min_df23
     df1, df23 = _doc_freq(names1), _doc_freq(names23)
     n1, n23 = len(names1), len(names23)
     out = {}
     for w, c in df23.items():
-        if c >= APPENDED_MIN_DF23 and not w.isdigit():
+        if c >= min_df23 and not w.isdigit():
             r = (c / n23) / (df1.get(w, 0) / n1 + APPENDED_EPS)
             if r >= R:
                 out[w] = r
@@ -320,6 +321,10 @@ def appended_exclusion(w, ctx):
         return "alias keyword"
     return None
 PW_MIN_WORDS, PW_MIN_SHARE, PW_S1_COMMON = 10, 0.8, 5
+# Corpus-size fix (group Cr, group F v2): count thresholds become rates. A count threshold t, tuned on train, is
+# applied as t * n / REF_N (n = records of that split + country, REF_N = mean train country size), i.e. the same
+# share of the corpus: France test (1.43M S2/S3) needs 28 S2/S3 names for a distractor instead of 100.
+REF_N1, REF_N23 = (883_188 + 1_323_633) / 2, (4_133_346 + 6_186_873) / 2
 
 
 def _doc_freq(a):
@@ -341,10 +346,13 @@ def _alias_prefix_words(names, alias_flag):
     return out
 
 
-def prep_vocab(t1, t23, log=print):
-    """Distractor tokens and pseudo-word endings, from unlabeled records of one split and country."""
+def prep_vocab(t1, t23, log=print, rates=False):
+    """Distractor tokens and pseudo-word endings, from unlabeled records of one split and country.
+    rates=True (group Cr / F v2): every count threshold is scaled by the corpus size (see REF_N1 / REF_N23)."""
     df1, df23 = _doc_freq(t1["name_core"]), _doc_freq(t23["name_core"])
-    distract = {w for w, c in df23.items() if c >= DISTRACTOR_MIN_S23 and df1.get(w, 0) == 0}
+    k1 = len(t1["name_core"]) / REF_N1 if rates else 1.0
+    k23 = len(t23["name_core"]) / REF_N23 if rates else 1.0
+    distract = {w for w, c in df23.items() if c >= DISTRACTOR_MIN_S23 * k23 and df1.get(w, 0) == 0}
     pw = set(_alias_prefix_words(t23["business_name"], t23["name_alias_flag"]))
     s1_words = {w for w, c in df1.items() if c >= 1 and w.isalpha()}
     endings = set()
@@ -355,14 +363,14 @@ def prep_vocab(t1, t23, log=print):
         for w in s1_words:
             if len(w) > L:
                 cs[w[-L:]] = cs.get(w[-L:], 0) + 1
-        endings |= {e for e, c in cp.items() if c >= PW_MIN_WORDS and c / (c + cs.get(e, 0)) >= PW_MIN_SHARE}
-    s1_common = {w for w, c in df1.items() if c >= PW_S1_COMMON}
-    log(f"    vocab: {len(distract)} distractor tokens, {len(pw)} alias pseudo-words, {len(endings)} pseudo endings "
-        f"(e.g. {sorted(endings)[:12]})")
+        endings |= {e for e, c in cp.items() if c >= PW_MIN_WORDS * k23 and c / (c + cs.get(e, 0)) >= PW_MIN_SHARE}
+    s1_common = {w for w, c in df1.items() if c >= max(1.0, PW_S1_COMMON * k1)}
+    log(f"    vocab{' (rates: S1 x%.2f, S2/S3 x%.2f)' % (k1, k23) if rates else ''}: {len(distract)} distractor tokens, "
+        f"{len(pw)} alias pseudo-words, {len(endings)} pseudo endings (e.g. {sorted(endings)[:12]})")
     ctx = dict(distract=distract, endings=endings, s1_common=s1_common, pw_words=pw, appended=set(), appended_ratio={},
                appended_dropped={})
     if "name_full" in t1:
-        ratio = appended_ratios(t1["name_full"], t23["name_full"])
+        ratio = appended_ratios(t1["name_full"], t23["name_full"], min_df23=APPENDED_MIN_DF23 * k23)
         why = {w: appended_exclusion(w, ctx) for w in ratio}
         ctx["appended"] = {w for w, y in why.items() if y is None}
         ctx["appended_ratio"] = {w: ratio[w] for w in ctx["appended"]}
@@ -450,6 +458,9 @@ GROUPS["C"] = dict(
            "dist_b", "pw_a", "pw_b"],
     fields=["name_core", "name_ph2", "addr_full", "addr_hnum_digits", "name_alias_flag", "name_had_domain", "business_name"],
     fn=group_c, prep=prep_vocab)
+# group Cr = group C with the corpus-size fix (rate thresholds); same column names, own sidecar (.Cr.parquet), so C
+# (models v2-v8, dec.py) stays as it is. Use --groups Cr,B,... instead of C,B,...
+GROUPS["Cr"] = dict(GROUPS["C"], prep=lambda t1, t23, log=print: prep_vocab(t1, t23, log, rates=True), version=1)
 GROUPS["B"] = dict(
     names=[f"nd_{t}_{s}" for t in ("gen", "num", "leg", "pw", "oth") for s in ("a", "b")]
     + ["ad_num_a", "ad_num_b", "ad_word_a", "ad_word_b"],
@@ -561,13 +572,19 @@ def _f_chunk(args):
 
 
 def prep_f(t1, t23, log=print):
-    ctx = prep_vocab(t1, t23, log)
-    n23 = len(t23["name_core"])
+    """v1: raw counts and idf = log(n23 / df). v2 (corpus-size fix): rate vocabulary thresholds, same-name counts as
+    shares of the split + country (fu_s1_same / n1, fu_s23_same / n23), idf / log(n23) (1 = unseen token)."""
+    v2 = GROUPS["F"]["version"] >= 2
+    ctx = prep_vocab(t1, t23, log, rates=v2)
+    n1, n23 = len(t1["name_core"]), len(t23["name_core"])
     df23 = _doc_freq(t23["name_core"])
-    ctx["idf"] = {w: float(np.log(n23 / c)) for w, c in df23.items()}
-    ctx["idf_max"] = float(np.log(n23))
+    z = float(np.log(n23)) if v2 else 1.0
+    ctx["idf"] = {w: float(np.log(n23 / c)) / z for w, c in df23.items()}
+    ctx["idf_max"] = float(np.log(n23)) / z
     c1 = pd.Series(np.asarray(t1["name_core"], dtype=object)).value_counts()
     c23 = pd.Series(np.asarray(t23["name_core"], dtype=object)).value_counts()
+    if v2:
+        c1, c23 = c1 / n1, c23 / n23
     ctx["cnt1"], ctx["cnt23"] = c1, c23
     ctx["_pool"] = Pool(max(1, (os.cpu_count() or 4) - 2), initializer=_f_init,
                         initargs=({k: ctx[k] for k in ("pw_words", "endings", "s1_common")},))
@@ -617,7 +634,7 @@ F_NAMES = (["fn_exact", "fn_typo"] + [f"fn_{L_}" for L_ in F_LABELS] + ["fn_drop
 GROUPS["F"] = dict(names=F_NAMES,
                    fields=["name_core", "addr_full", "addr_hnum_digits", "addr_nums", "business_address",
                            "name_alias_flag", "business_name"],
-                   fn=group_f, prep=prep_f, version=1)
+                   fn=group_f, prep=prep_f, version=2)  # v1: raw counts (rejected); v2: rates
 
 
 # ================================================================ group CE: cross-encoder scores (Kaggle GPU run)
@@ -646,11 +663,12 @@ def _pair_key(s1_ids, cand_ids):
     return (_id_num(s1_ids) << 32) | _id_num(cand_ids)
 
 
-def prep_ce(t1, t23, log=print, split="train"):
+def prep_ce(t1, t23, log=print, split="train", tag=None, cols=None, has="has_ce"):
     from paths import WORK_DIR
-    f = f"{WORK_DIR}/kaggle_ce/out/ce_{CE_TAG}_{'train_oof' if split == 'train' else 'test'}.parquet"
-    if f in _CE_CACHE:  # one load per process (append_features calls prep once per country / sample file)
-        return _CE_CACHE[f]
+    tag, cols = tag or CE_TAG, cols or CE_COLS
+    f = f"{WORK_DIR}/kaggle_ce/out/ce_{tag}_{'train_oof' if split == 'train' else 'test'}.parquet"
+    if (f, tuple(cols)) in _CE_CACHE:  # one load per process (append_features calls prep once per country / file)
+        return _CE_CACHE[(f, tuple(cols))]
     import pyarrow.parquet as pq
     t = pq.read_table(f, columns=["s1_id", "cand_id", "score"])
     a, b = _id_num(t["s1_id"]), _id_num(t["cand_id"])
@@ -662,8 +680,8 @@ def prep_ce(t1, t23, log=print, split="train"):
     key = (d.a.values << 32) | d.b.values
     order = np.argsort(key)
     log(f"    CE scores {f}: {len(d)} pairs, {int(np.isfinite(d.ce_score.values).sum())} scored")
-    ctx = dict(key=key[order], **{c: d[c].values[order] for c in CE_COLS})
-    _CE_CACHE[f] = ctx
+    ctx = dict(key=key[order], cols=list(cols), has=has, **{c2: d[c].values[order] for c, c2 in zip(CE_COLS, cols)})
+    _CE_CACHE[(f, tuple(cols))] = ctx
     return ctx
 
 
@@ -671,9 +689,15 @@ def group_ce(A, B, ctx):
     key = _pair_key(A["entity_id"], B["entity_id"])
     pos = np.minimum(np.searchsorted(ctx["key"], key), len(ctx["key"]) - 1)
     hit = ctx["key"][pos] == key
-    out = {c: np.where(hit, ctx[c][pos], np.nan).astype(np.float32) for c in CE_COLS}
-    out["has_ce"] = np.isfinite(out["ce_score"]).astype(np.float32)
+    cols = ctx.get("cols", CE_COLS)
+    out = {c: np.where(hit, ctx[c][pos], np.nan).astype(np.float32) for c in cols}
+    out[ctx.get("has", "has_ce")] = np.isfinite(out[cols[0]]).astype(np.float32)
     return out
 
 
 GROUPS["CE"] = dict(names=CE_COLS + ["has_ce"], fields=["entity_id"], fn=group_ce, prep=prep_ce, version=2)
+# CE2: the second cross-encoder (paraphrase-multilingual-MiniLM-L12-v2, kernel amazon-ml-ce-mml, files ce_mml_*),
+# same columns with prefix ce2_
+CE2_COLS = ["ce2_score", "ce2_rank", "ce2_gap", "ce2_rev_gap"]
+GROUPS["CE2"] = dict(names=CE2_COLS + ["has_ce2"], fields=["entity_id"], fn=group_ce, version=1,
+                     prep=lambda t1, t23, log=print, split="train": prep_ce(t1, t23, log, split, "mml", CE2_COLS, "has_ce2"))

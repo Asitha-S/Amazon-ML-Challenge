@@ -1,6 +1,7 @@
 """Two-stage LightGBM on the cached training pairs (build_pairs.py + append_features.py). Usage:
     python train.py [--cv] [--loco] [--final] [--groups C,B] [--group-version B=3] [--prune SETTING] [--sib] [--tag T]
-                    [--pattern GLOB]
+                    [--pattern GLOB] [--ce2] [--lgb num_leaves=255,min_data_in_leaf=50,learning_rate=0.05]
+                    [--rounds-mult 2]
 
 One fold assignment (GroupKFold by S1, 4 folds) is computed once on all pairs and reused everywhere.
   --cv    : stage-1 OOF over the 4 folds; stage 2 trained on OOF p1 (4 folds); isotonic calibration fitted
@@ -13,6 +14,8 @@ One fold assignment (GroupKFold by S1, 4 folds) is computed once on all pairs an
             training pairs are out-of-fold on the same folds. Blocking-stage group features stay computed on
             the full candidate list; string group features and stage 2 on the kept pairs (as predict.py).
   --sib   : add the stage-2 sibling-support features (siblings.py).
+  --ce2   : add the stage-2 cross-encoder collective features (model.STAGE2_CE; needs group CE).
+  --lgb / --rounds-mult : override LightGBM parameters of both stages / multiply R1 and R2.
 Fixed round counts (R1, R2) at lr 0.1 so that every configuration is trained identically.
 Datasets use free_raw_data=True: with False, every Dataset.subset() materialises a fancy-indexed copy of the
 raw matrix (~2 GB per fold here); predictions use the matrix held by Data instead.
@@ -36,7 +39,7 @@ import cache
 import pruner
 from features import GROUPS
 from metric import macro_f05_counts
-from model import STAGE1_FEATS, STAGE2_EXTRA, add_stage2_features, decode
+from model import STAGE1_FEATS, STAGE2_CE, STAGE2_EXTRA, add_stage2_features, decode, stage2_ce_features
 from paths import WORK_DIR
 
 PARAMS = dict(objective="binary", learning_rate=0.1, num_leaves=127, min_data_in_leaf=100, feature_fraction=0.8,
@@ -176,16 +179,25 @@ def predict(m, X, rows, k, chunk=1_000_000):
     return out
 
 
+CE2 = False  # --ce2
+
+
 def fill_stage2(D, rows, p1, sib=None):
-    """Stage-2 extra columns for rows (complete S1 groups) from p1."""
+    """Stage-2 extra columns for rows (complete S1 groups) from p1: STAGE2_EXTRA, [SIB_NAMES], [STAGE2_CE]."""
     k1 = len(D.feats1)
     st2 = add_stage2_features(pd.DataFrame({"s1_idx": D.s1[rows]}), p1)
     for j, c in enumerate(STAGE2_EXTRA):
         D.X[rows, k1 + j] = st2[c].values
+    o = k1 + len(STAGE2_EXTRA)
     if sib is not None:
         S = sib(D, rows, p1)
         for j, c in enumerate(S.columns):
-            D.X[rows, k1 + len(STAGE2_EXTRA) + j] = S[c].values
+            D.X[rows, o + j] = S[c].values
+        o += S.shape[1]
+    if CE2:
+        S = stage2_ce_features(D.s1[rows], p1, D.X[rows, D.feats1.index("ce_score")])
+        for j, c in enumerate(STAGE2_CE):
+            D.X[rows, o + j] = S[c].values
 
 
 def oof_two_stage(D, rows, sib=None, tag=""):
@@ -245,8 +257,14 @@ def evaluate(D, rows, p, tag, miss_rate=0.0, countries=None):
 
 
 def main():
+    global CE2, R1, R2
     args = sys.argv[1:]
     opt = lambda k, d: args[args.index(k) + 1] if k in args else d
+    for kv in [x for x in opt("--lgb", "").split(",") if x]:
+        k, v = kv.split("=")
+        PARAMS[k] = type(PARAMS[k])(v) if k in PARAMS else float(v)
+    R1, R2 = int(R1 * float(opt("--rounds-mult", 1))), int(R2 * float(opt("--rounds-mult", 1)))
+    log(f"LightGBM {PARAMS}; R1 {R1}, R2 {R2}")
     groups = [g for g in opt("--groups", "").split(",") if g]
     for gv in [x for x in opt("--group-version", "").split(",") if x]:  # e.g. B=3: train on that group version
         g, v = gv.split("=")
@@ -260,6 +278,10 @@ def main():
         import siblings
         sib = siblings.sibling_features
         n_extra += len(siblings.SIB_NAMES)
+    if "--ce2" in args:
+        assert "CE" in groups, "--ce2 needs group CE"
+        CE2 = True
+        n_extra += len(STAGE2_CE)
     t0 = time.time()
     D = Data(opt("--pattern", DEFAULT_PATTERN), groups, n_extra, prune, keep_prune_data="--final" in args)
     mem("after loading")
@@ -312,13 +334,14 @@ def main():
         prune_model = None
         if prune and not prune.startswith("cfg:"):
             prune_model = pruner.fit(*D.prune_fit)  # all training pairs (not only the kept ones)
-        feats2 = D.feats1 + STAGE2_EXTRA + (list(__import__("siblings").SIB_NAMES) if sib else [])
+        feats2 = D.feats1 + STAGE2_EXTRA + (list(__import__("siblings").SIB_NAMES) if sib else []) + (STAGE2_CE if CE2 else [])
         imp = pd.Series(m2.feature_importance("gain"), index=feats2).sort_values(ascending=False)
         log("top 20 features (stage-2 gain): " + ", ".join(f"{k} {v / imp.sum():.1%}" for k, v in imp.head(20).items()))
         out = f"{WORK_DIR}/models_{tag}.pkl"
         with open(out, "wb") as f:
             pickle.dump({"m1": m1, "m2": m2, "cal": cal, "feats1": D.feats1, "feats2": feats2, "groups": groups,
-                         "group_versions": {g: GROUPS[g].get("version", 1) for g in groups}, "prune": prune, "pruner": prune_model, "sib": sib is not None, "cv": results.get("cv")}, f)
+                         "group_versions": {g: GROUPS[g].get("version", 1) for g in groups}, "prune": prune, "pruner": prune_model, "sib": sib is not None, "ce2": CE2, "params": dict(PARAMS),
+                         "rounds": (R1, R2), "cv": results.get("cv")}, f)
         log(f"saved {out}")
     with open(f"{WORK_DIR}/train_results_{tag}.json", "w") as f:
         json.dump(results, f, indent=1)
