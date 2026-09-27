@@ -6,8 +6,8 @@ Everything runs on one laptop (CPU; 16 cores, 15 GB RAM) except two GPU steps. T
 (MIT licence, 117.7M parameters). No external data or API is used. Every table (states, French regions and
 departments, abbreviations, legal forms) is hand-written code in `src/normalize.py`.
 
-The times below were measured on this laptop and on Kaggle during the challenge.
-**[FINAL]** marks numbers that are filled in once the final run is done.
+The times below were measured on this laptop and on Kaggle during the challenge. The final model is **v9 +
+per-source caps**.
 
 ## 0. Setup
 
@@ -115,7 +115,7 @@ rejected (+0.012 pt recall). It is not part of the final pipeline.
 
 The recall evaluation is `python ../kaggle_ce/dense_eval.py` (under 2 GB RAM).
 
-## 6. Dense-augmented candidates [FINAL]
+## 6. Dense-augmented candidates
 
 ```
 python build_dense.py train <country> <seed> --fwd 5 --rev 1   # -> train_pairs_<c>_1{0,1}
@@ -131,7 +131,21 @@ python train.py --final --prune th:0.01:12 --groups C,B,CE --sib \
     --pattern "../../../work/train_pairs_*_[01].parquet" --tag v8                            # 24 min, peak 9.1 GB
 ```
 
-[FINAL] With dense: `--prune-dense --groups C,B,CE,DI --pattern ".../train_pairs_*_1[01].parquet" --tag <tag>`.
+Final model (v9, 33 min, peak 8.9 GB):
+
+```
+python train.py --final --prune th:0.002:16 --prune-dense --groups C,B,CE,DI --sib \n    --pattern "../../../work/train_pairs_*_1[01].parquet" --tag v9
+```
+
+Test sidecars for the dense caches:
+
+```
+python append_features.py C test --suffix _d --keep-from ../../../work/models_v9.pkl --prune th:0.002:16
+python append_features.py B test --suffix _d --keep-from ../../../work/models_v9.pkl --prune th:0.002:16
+python append_features.py CE test --suffix _d
+```
+
+The v8 command above (sparse candidates only) is kept for reference.
 
 `train.py --cv --loco` with the same arguments reproduces the validation numbers: CV plus LOCO takes 40 min.
 
@@ -145,7 +159,13 @@ python ../../../utils/validate_submission.py -m .../matching_results.tsv -c .../
 python check_subset.py ../../../work/submission_<tag>_fr
 ```
 
-Copy `work/submission_<tag>_fr/*.tsv` to `output/`. `candidate_pairs.tsv` is exactly the set of pairs the model
+Per-source caps (final step, decoding only):
+
+```
+python caps.py v9 submission_v9_fr --out sub_v9_caps   # at most 5 S2 and 6 S3 matches per S1
+```
+
+Copy `work/sub_v9_caps/*.tsv` to `output/`. `candidate_pairs.tsv` is exactly the set of pairs the model
 scored.
 
 ## 9. Package

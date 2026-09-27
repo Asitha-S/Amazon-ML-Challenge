@@ -4,7 +4,8 @@
 **Team Members:** [MEMBERS]
 **Submission Date:** 2026-09-27
 
-Final numbers marked **[FINAL]** are filled in from the last validated run.
+Final model: **v9 + per-source caps** (file `sub_v9_caps`). It is v9 (dense retrieval channel, pruner with dense
+features, groups C, B, CE and DI, sibling features, France rules) with at most 5 S2 and 6 S3 matches per S1.
 
 ---
 
@@ -22,7 +23,7 @@ The pipeline has five stages:
 
 Every change had to pass two gates before it was kept: 4-fold CV on 800k training S1, and leave-one-country-out
 (LOCO), our stand-in for France, which has no labels. Public leaderboard: 0.966 → 0.971 → 0.974 → 0.978 →
-0.9834 → **[FINAL]**.
+**0.9834** (v9_fr; the final file adds the per-source caps, which change 81 of 5.77M matches).
 
 ---
 
@@ -137,7 +138,8 @@ Dense recovers:
 - It recovers few misses with an empty address (11% India, 20% US).
 
 **Candidate pairs generated (test):** v8, sparse only: 12.88M pairs after pruning (France 7.62, India 7.50, US
-7.28 per S1) from 74.5M blocked pairs. Final: [FINAL].
+7.28 per S1) from 74.5M blocked pairs. Final (v9): 16.38M pairs after pruning (France 9.39, India 9.75, US 9.12 per
+S1) from 76.8M blocked + dense pairs; every S1 has at least one candidate.
 
 **How true matches were not lost:**
 - The blocker mix was chosen on recall (no blocker was removed if it met the marginal rule).
@@ -204,7 +206,9 @@ pruner and the model.
     4.90 h, used as group CE2.
   - **CE-lite:** e5-small fine-tuned on 1M pairs including the dense-new pairs, which have no e5s score. OOF AUC
     0.9974, 1.05 h. It gives CE scores to the dense-new pairs (group CEL).
-  - [FINAL: xlm-roberta-base (MIT, 279M) on the uncertain band, group CE3]
+  - **xlm-roberta-base** (MIT, 279M parameters), fine-tuned only on the uncertain band (v9 p in [0.02, 0.98]: 425k
+    train and 993k test pairs; 0.83 h). OOF AUC 0.8140 on the band, against 0.9086 for v9's own p there. It is
+    not part of the final model.
 - The final model is the LightGBM stack. Both neural models are MIT-licensed and far below the 8B-parameter limit.
 
 ### Model type
@@ -220,6 +224,9 @@ There is no global threshold.
 2. **Set per S1:** for each S1, the decoder picks the top-k candidates that maximise the *expected* F0.5 under the
    calibrated probabilities, using the exact Poisson-binomial distribution of the number of true matches.
    Candidates below 1e-3 are ignored.
+
+3. **Per-source caps:** at most 5 S2 and 6 S3 matches per S1, the maxima in the train ground truth. Over-cap
+   S1 lose their lowest-p matches of that source. OOF: 22 S1 affected, F0.5 unchanged; test: 76 S1, 81 matches.
 
 This is optimal for the macro-F0.5 metric when the probabilities are calibrated. It handles singletons (an empty set
 is chosen when no candidate is likely) and multi-match S1 in the same way.
@@ -261,11 +268,11 @@ is chosen when no candidate is likely) and multi-match S1 in the same way.
 | v8_fr | + cross-encoder + France rules | 0.9832 / 0.9858 / 0.9845 | 0.9811 / 0.9837 * | **0.978** |
 | v9_fr | + dense retrieval channel, pruner with dense features (8.55 cands/S1) | 0.9880 / 0.9884 / 0.9882 | 0.9837 / 0.9855 * | **0.9834** |
 | sub_fr_up (probe) | v9_fr with France logit(p) + 0.5 | same as v9 (France-only change) | – | 0.9833 |
-| final | [FINAL] | [FINAL] | [FINAL] | [FINAL] |
+| **final: sub_v9_caps** | v9_fr + per-source caps (S2 ≤ 5, S3 ≤ 6 per S1; 81 of 5.77M matches dropped) | 0.9880 / 0.9884 / 0.9882 (caps: +0.00000 OOF) | 0.9837 / 0.9855 * | 0.9834 (v9_fr) |
 
 \* The cross-encoder was trained on both countries, so LOCO with the CE feature overstates transfer to France.
 
-- **F0.5 (macro), best validation:** [FINAL] (v9: 0.9882; v8: 0.9845).
+- **F0.5 (macro), best validation:** 0.9882 (v9; v8: 0.9845).
 - **Common false positives:**
   - sibling businesses at the same address (same base name, different organisation type or branch);
   - generic names ("Sharma Traders") with truncated addresses;
@@ -303,7 +310,8 @@ is chosen when no candidate is likely) and multi-match S1 in the same way.
   - CV can't measure France, so the decision went to a **leaderboard A/B test**: one file with v11 trained on
     France pseudo-labels, one with v9's France rows. India and US rows are identical in both. The refined
     selection was used: S1 whose best candidate has p in (0.2, 0.8) excluded, at most 3 negatives per
-    positive per S1 (hardest first), soft weights 0.5·(2|p − 0.5|)². Outcome: [FINAL A/B].
+    positive per S1 (hardest first), soft weights 0.5·(2|p − 0.5|)². This package does not use it (v9 +
+    caps).
 - **France decoding shift** (logit(p) + 0.5 for France before decoding; India and US rows identical): 0.9833 on the
   public leaderboard against 0.9834 for v9_fr (−0.0001), so no shift is applied. +1.0 and −0.5 were built but not
   submitted.
