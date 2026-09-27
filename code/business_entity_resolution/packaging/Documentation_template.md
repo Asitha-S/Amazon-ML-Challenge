@@ -298,7 +298,11 @@ is chosen when no candidate is likely) and multi-match S1 in the same way.
 - **France self-training (pseudo-labels)**, tested with a proxy:
   - Method: a US-only model scores India; confident India pairs (p ≥ 0.99 as 1, ≤ 0.01 as 0; 3.12M pairs,
     0.11% wrong) join the training set at weight 0.5; the model retrains and re-scores India.
-  - Result: India 0.9837 → 0.9844 (+0.0007), below the +0.002 bar, so France pseudo-labels were not used.
+  - Result: India 0.9837 → 0.9844 (+0.0007), below the +0.002 bar.
+  - CV can't measure France, so the decision went to a **leaderboard A/B test**: one file with v11 trained on
+    France pseudo-labels, one with v9's France rows. India and US rows are identical in both. The refined
+    selection was used: S1 whose best candidate has p in (0.2, 0.8) excluded, at most 3 negatives per
+    positive per S1 (hardest first), soft weights 0.5·(2|p − 0.5|)². Outcome: [FINAL A/B].
 - **Uncalibrated France decoding shifts** (±0.5 / +1.0 on France logit(p)): built as leaderboard probes, see
   submission history.
 - **Exact-duplicate propagation** and **tighter blocking cut-offs** (the pruner does better at every candidate
