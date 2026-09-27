@@ -33,8 +33,9 @@ def trim(s1, src, p, sel):
 
 
 def main():
-    tags = sys.argv[1].split(",")  # score sources for the test trim, first found wins (OOF: the first)
-    tag, sub = tags[0], sys.argv[2]
+    tags = sys.argv[1].split(",")  # score sources for the test trim, first found wins
+    sub = sys.argv[2]
+    tag = next((t for t in tags if os.path.exists(f"{WORK_DIR}/oof_{t}.parquet")), tags[-1])  # OOF check source
     out_name = sys.argv[sys.argv.index("--out") + 1] if "--out" in sys.argv else None
     gt = parse_gt(pd.read_csv(f"{DATA_DIR}/train/train_ground_truth.tsv", sep="\t", dtype=str, keep_default_na=False))
     n2 = np.array([sum(x.startswith("S2") for x in v) for v in gt.values()])
