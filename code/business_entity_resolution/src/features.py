@@ -768,3 +768,11 @@ GROUPS["DENSE"] = dict(names=DENSE_COLS, fields=["entity_id"], fn=group_dense, p
 # from the candidate file (test_cands_<country>_d.parquet).
 DENSE_INFILE = ["dense_cos", "dense_rank_fwd", "dense_rank_rev", "is_dense_new", "cand_nonlatin", "en40_rank"]
 GROUPS["DI"] = dict(names=DENSE_INFILE, fields=[], fn=None, infile=True, version=1)
+
+
+# CE3: third cross-encoder family (xlm-roberta-base, kernel amazon-ml-ce-xlmr, files ce_xlmr_*) scored only on the
+# uncertain pairs (v9 calibrated p in [0.02, 0.98]); ce3_rank is the rank among the S1's scored band pairs.
+# Pairs outside the band: NaN, has_ce3 = 0 (train and test alike).
+CE3_COLS = ["ce3_score", "ce3_rank", "ce3_gap", "ce3_rev_gap"]
+GROUPS["CE3"] = dict(names=["ce3_score", "ce3_rank", "has_ce3"], fields=["entity_id"], fn=group_ce, version=1,
+                     prep=lambda t1, t23, log=print, split="train": prep_ce(t1, t23, log, split, "xlmr", CE3_COLS, "has_ce3"))
