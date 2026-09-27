@@ -2,7 +2,8 @@
 acronym token: 2-4 letters, not in the org vocabulary / LEGAL_SUFFIX / FR_LEGAL / honorifics, in >= 20 France S1 names.
 acro_conflict: both names have an acronym token, no acronym token shared, and orgA & orgB non-empty. Penalty 3.0.
 Gate: stop ("fallback") if acro_conflict removes more than 3,000 v7 France matches. -> work/sub_fr_acro/
-Usage: python fr_acro.py [--base submission_v7] [--sib-sub sub_fr_sib_v7] [--out sub_fr_acro]
+Usage: python fr_acro.py [--base submission_v7] [--sib-sub sub_fr_sib_v7] [--out sub_fr_acro] [--fr-shift S]
+       [--scored-tag TAG]
   (scores: work/test_scored_France.parquet; "v7" in the log = --base)"""
 import os
 import shutil
@@ -37,7 +38,10 @@ def main():
     acro = {w for w, c in df.items() if c >= ACRO_MIN_DF and 2 <= len(w) <= 4 and w.isalpha() and w not in V
             and w not in set(LEGAL_SUFFIX) and w not in FR_LEGAL and w not in set(HONORIFIC)}
     print(f"acronym tokens: {len(acro)} (e.g. {', '.join(sorted(acro, key=lambda w: -df[w])[:25])})")
-    t = table("France")
+    fr_shift = float(sys.argv[sys.argv.index("--fr-shift") + 1]) if "--fr-shift" in sys.argv else 0.0
+    scored_tag = sys.argv[sys.argv.index("--scored-tag") + 1] if "--scored-tag" in sys.argv else None
+    t = table("France", fr_shift, scored_tag)
+    print(f"France scores: {scored_tag or 'last rescore'}, logit shift {fr_shift:+.2f}")
     s1, c, p0 = t.s1_idx.values, t.c_idx.values, t.p.values.astype(np.float64)
     na, nb = s1n["name_core"].to_numpy()[s1], s23n["name_core"].to_numpy()[c]
     sib = np.zeros(len(t), bool)

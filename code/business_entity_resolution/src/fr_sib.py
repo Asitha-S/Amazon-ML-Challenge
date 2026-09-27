@@ -1,5 +1,6 @@
 """France-only sibling-conflict penalty on top of a DEC variant (decoding only, cached v7 test scores).
 Usage: python fr_sib.py [base=sub_dec3|sub_dec4|submission_v7|submission_v8] [--clean] [--out NAME]
+       [--fr-shift S] [--scored-tag TAG]  (S added to France logit(p); TAG: test_scored_France_<TAG>)
   (scores: work/test_scored_France.parquet, i.e. the model that was rescored last; "v7" in the log = the base)
   --clean : also exclude function words, appended-word noise, common name parts (CLEAN_EXCLUDE) and place names (the
             200 most frequent tokens of test France addr_full, S1 + S2/S3); refill to 60 -> work/sub_fr_sib2/
@@ -36,7 +37,7 @@ CLEAN_EXCLUDE = {"de", "du", "des", "la", "le", "les", "l", "d", "and", "et", "e
 
 
 def main():
-    args = [a for i, a in enumerate(sys.argv[1:], 1) if not a.startswith("--") and sys.argv[i - 1] != "--out"]
+    args = [a for i, a in enumerate(sys.argv[1:], 1) if not a.startswith("--") and sys.argv[i - 1] not in ("--out", "--fr-shift", "--scored-tag")]
     base = args[0] if args else "sub_dec3"
     clean = "--clean" in sys.argv
     out_name = sys.argv[sys.argv.index("--out") + 1] if "--out" in sys.argv else ("sub_fr_sib2" if clean else "sub_fr_sib")
@@ -62,7 +63,10 @@ def main():
     print(f"France org-type vocabulary (top {N_VOCAB} S1 name tokens by document frequency):")
     print(", ".join(f"{w} ({df[w]})" for w in vocab))
     V = set(vocab)
-    t = table("France")
+    fr_shift = float(sys.argv[sys.argv.index("--fr-shift") + 1]) if "--fr-shift" in sys.argv else 0.0
+    scored_tag = sys.argv[sys.argv.index("--scored-tag") + 1] if "--scored-tag" in sys.argv else None
+    t = table("France", fr_shift, scored_tag)
+    print(f"France scores: {scored_tag or 'last rescore'}, logit shift {fr_shift:+.2f}")
     s1, c, p0 = t.s1_idx.values, t.c_idx.values, t.p.values.astype(np.float64)
     na, nb = s1n["name_core"].to_numpy()[s1], s23n["name_core"].to_numpy()[c]
     conf = np.zeros(len(t), dtype=bool)

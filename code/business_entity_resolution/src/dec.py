@@ -23,10 +23,14 @@ from paths import WORK_DIR
 GROUPS = ["cand_addr_empty", "equal", "contains", "edit1", "both_missing", "different", "one_missing"]
 
 
-def table(country):
-    """Scored test pairs of the last rescore + decoding groups. DEC_CANDS_SUFFIX=_d: dense-augmented caches."""
+def table(country, shift=0.0, scored_tag=None):
+    """Scored test pairs of the last rescore (or of test_scored_<country>_<scored_tag>) + decoding groups.
+    DEC_CANDS_SUFFIX=_d: dense-augmented caches. shift: added to logit(p) (France probe / --fr-shift)."""
     sfx = os.environ.get("DEC_CANDS_SUFFIX", "")
-    sc = pd.read_parquet(f"{WORK_DIR}/test_scored_{country}.parquet")
+    sc = pd.read_parquet(f"{WORK_DIR}/test_scored_{country}{'_' + scored_tag if scored_tag else ''}.parquet")
+    if shift:
+        q = np.clip(sc.p.values.astype(np.float64), 1e-7, 1 - 1e-7)
+        sc["p"] = (1.0 / (1.0 + np.exp(-(np.log(q / (1 - q)) + shift)))).astype(np.float32)
     cand = pd.read_parquet(f"{WORK_DIR}/test_cands_{country}{sfx}.parquet", columns=["s1_idx", "c_idx"])
     cand["pos"] = np.arange(len(cand))
     pos = sc.merge(cand, on=["s1_idx", "c_idx"], how="left")["pos"].values
