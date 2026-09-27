@@ -292,7 +292,7 @@ def main():
         sib = siblings.sibling_features
         n_extra += len(siblings.SIB_NAMES)
     if "--ce2" in args:
-        assert "CE" in groups, "--ce2 needs group CE"
+        assert any("ce_score" in GROUPS[g]["names"] for g in groups), "--ce2 needs a group with ce_score (CE / CEL)"
         CE2 = True
         n_extra += len(STAGE2_CE)
     t0 = time.time()
