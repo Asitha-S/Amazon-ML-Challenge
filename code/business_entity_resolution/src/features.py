@@ -623,17 +623,23 @@ GROUPS["F"] = dict(names=F_NAMES,
 # ================================================================ group CE: cross-encoder scores (Kaggle GPU run)
 # kaggle_ce/ce_train_score.py writes ce_<tag>_train_oof.parquet (out-of-fold, fold halves {0,1} / {2,3}) and
 # ce_<tag>_test.parquet (mean of both models), keyed by (s1_id, cand_id). Download them to work/kaggle_ce/out/.
-# Pairs without a score (e.g. not in the exported kept set) get NaN and has_ce = 0.
+# The scored pairs are the v7 kept set (th:0.01:12), so the per-S1 / per-candidate aggregates are over that set:
+#   ce_rank    : rank of ce_score among the S1's scored candidates (1 = best)
+#   ce_gap     : the S1's max ce_score - ce_score
+#   ce_rev_gap : the candidate's max ce_score over its scored S1s - ce_score (train: sampled S1 only)
+# Pairs without a score (not in the exported kept set) get NaN and has_ce = 0.
 CE_TAG = os.environ.get("CE_TAG", "e5s")
+CE_COLS = ["ce_score", "ce_rank", "ce_gap", "ce_rev_gap"]
+_CE_CACHE = {}
 
 
 def _id_num(ids):
-    """'S1-123' -> 123, 'S2-5' -> 5, 'S3-5' -> 2**30 + 5 (one int64 per record id)."""
-    out = np.empty(len(ids), dtype=np.int64)
-    for i, s in enumerate(ids):
-        src, _, num = s.partition("-")
-        out[i] = int(num) + ((1 << 30) if src == "S3" else 0)
-    return out
+    """'S1-123' -> 123, 'S2-5' -> 5, 'S3-5' -> 2**30 + 5 (one int64 per record id). ids: list or pyarrow array."""
+    import pyarrow.compute as pc
+    a = ids if isinstance(ids, (pa.Array, pa.ChunkedArray)) else pa.array(ids, pa.large_string())
+    num = pc.cast(pc.utf8_slice_codeunits(a, 3), pa.int64()).to_numpy(zero_copy_only=False)
+    s3 = pc.starts_with(a, "S3").to_numpy(zero_copy_only=False)
+    return num + (s3.astype(np.int64) << 30)
 
 
 def _pair_key(s1_ids, cand_ids):
@@ -643,20 +649,31 @@ def _pair_key(s1_ids, cand_ids):
 def prep_ce(t1, t23, log=print, split="train"):
     from paths import WORK_DIR
     f = f"{WORK_DIR}/kaggle_ce/out/ce_{CE_TAG}_{'train_oof' if split == 'train' else 'test'}.parquet"
-    d = pd.read_parquet(f, columns=["s1_id", "cand_id", "score"])
-    key = _pair_key(d.s1_id.tolist(), d.cand_id.tolist())
+    if f in _CE_CACHE:  # one load per process (append_features calls prep once per country / sample file)
+        return _CE_CACHE[f]
+    import pyarrow.parquet as pq
+    t = pq.read_table(f, columns=["s1_id", "cand_id", "score"])
+    a, b = _id_num(t["s1_id"]), _id_num(t["cand_id"])
+    d = pd.DataFrame({"a": a, "b": b, "ce_score": t["score"].to_numpy().astype(np.float32)})
+    del t
+    d["ce_rank"] = d.groupby("a").ce_score.rank(ascending=False, method="min").astype(np.float32)
+    d["ce_gap"] = (d.groupby("a").ce_score.transform("max") - d.ce_score).astype(np.float32)
+    d["ce_rev_gap"] = (d.groupby("b").ce_score.transform("max") - d.ce_score).astype(np.float32)
+    key = (d.a.values << 32) | d.b.values
     order = np.argsort(key)
-    log(f"    CE scores {f}: {len(d)} pairs, {int(np.isfinite(d.score.values).sum())} scored")
-    return dict(key=key[order], score=d.score.values.astype(np.float32)[order])
+    log(f"    CE scores {f}: {len(d)} pairs, {int(np.isfinite(d.ce_score.values).sum())} scored")
+    ctx = dict(key=key[order], **{c: d[c].values[order] for c in CE_COLS})
+    _CE_CACHE[f] = ctx
+    return ctx
 
 
 def group_ce(A, B, ctx):
-    key = _pair_key(A["entity_id"].to_pylist(), B["entity_id"].to_pylist())
-    pos = np.searchsorted(ctx["key"], key)
-    pos = np.minimum(pos, len(ctx["key"]) - 1)
+    key = _pair_key(A["entity_id"], B["entity_id"])
+    pos = np.minimum(np.searchsorted(ctx["key"], key), len(ctx["key"]) - 1)
     hit = ctx["key"][pos] == key
-    s = np.where(hit, ctx["score"][pos], np.nan).astype(np.float32)
-    return {"ce_score": s, "has_ce": np.isfinite(s).astype(np.float32)}
+    out = {c: np.where(hit, ctx[c][pos], np.nan).astype(np.float32) for c in CE_COLS}
+    out["has_ce"] = np.isfinite(out["ce_score"]).astype(np.float32)
+    return out
 
 
-GROUPS["CE"] = dict(names=["ce_score", "has_ce"], fields=["entity_id"], fn=group_ce, prep=prep_ce, version=1)
+GROUPS["CE"] = dict(names=CE_COLS + ["has_ce"], fields=["entity_id"], fn=group_ce, prep=prep_ce, version=2)
