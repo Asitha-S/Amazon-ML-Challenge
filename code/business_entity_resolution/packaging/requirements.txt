@@ -11,3 +11,17 @@ anyascii==0.3.3
 psutil==7.2.2
 # only to push the GPU steps to Kaggle and download their outputs
 kaggle==2.2.4
+
+# ---------------------------------------------------------------------------------------------------------------
+# GPU steps only (src/kaggle_ce/ce_train_score.py and dense_retrieve.py, run as Kaggle kernels on 2 x T4).
+# The standard Kaggle Python image provides these versions; nothing is pip-installed there. Listed for the record:
+# torch==2.10.0
+# transformers==5.0.0
+# huggingface_hub==1.11.0
+# tokenizers==0.22.2
+# numpy==2.0.2
+# pandas==2.3.3
+# pyarrow==24.0.0
+# scikit-learn==1.6.1
+# model weights (downloaded from the Hugging Face hub at run time):
+#   intfloat/multilingual-e5-small  (MIT, 117.7M parameters)

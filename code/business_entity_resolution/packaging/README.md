@@ -12,13 +12,31 @@ The times below were measured on this laptop and on Kaggle during the challenge.
 ## 0. Setup
 
 ```
-pip install -r requirements.txt            # Python 3.12
+pip install -r requirements.txt            # Python 3.12 (laptop part; the Kaggle GPU versions are listed at the end)
 ```
 
-Layout (paths are set in `src/paths.py` and can be overridden with ER_DATA_DIR / ER_WORK_DIR / ER_OUT_DIR):
-- `dataset/train/*.tsv`, `dataset/test/*.tsv`: challenge data (tab-separated).
-- `work/`: caches, models and logs (created).
-- `output/`: final files (created).
+Unzip `HAC-V_submission.zip` and put the challenge data next to `code/` and `output/`:
+
+```
+<unzipped folder>/
+|-- output/                          # final matching_results.tsv + candidate_pairs.tsv (written by the pipeline)
+|-- code/business_entity_resolution/
+|   |-- src/                         # all source code; src/models/ = the two final models + MANIFEST.json
+|   |-- README.md                    # this file
+|   `-- requirements.txt
+|-- Documentation_template.md
+|-- dataset/train/*.tsv              # <- challenge data (tab-separated), added by you
+|-- dataset/test/*.tsv
+`-- work/                            # caches, models and logs (created by the pipeline)
+```
+
+- **Paths:** `src/paths.py` resolves everything relative to this folder (three levels above `src/`). ER_DATA_DIR,
+  ER_WORK_DIR and ER_OUT_DIR override them.
+- **Validation:** the challenge's `utils/validate_submission.py` is not part of this package. Run it from the
+  challenge kit.
+- **Included models:** `src/models/models_v9.pkl` and `src/models/models_v11pl.pkl` are the exact models behind
+  `output/`. Pass them as `--models` to `predict.py --rescore` (step 8 and step 9) instead of retraining; the caches
+  from steps 1–6 are still needed.
 
 Run every command from `code/business_entity_resolution/src/`.
 

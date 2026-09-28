@@ -30,7 +30,7 @@ Every change had to pass two gates before it was kept: 4-fold CV on 800k trainin
 
 ---
 
-## 2. Methodology
+## 2. Methodology Used
 
 ### 2.1 Problem Analysis (EDA)
 
@@ -97,7 +97,7 @@ raw TSV --prep/normalise--> records (name_core, aliases, legal suffix, phonetic 
 
 ---
 
-## 3. Candidate Generation (Blocking)
+## 3. Candidate Generation / Blocking Strategy
 
 **Normalisation** (`normalize.py`, `translit.py`)
 - Rule-based Indic → Latin transliteration for 9 scripts, plus a dictionary of 541 token mappings learned from train
@@ -155,7 +155,7 @@ S1) from 76.8M blocked + dense pairs; every S1 has at least one candidate.
 
 ---
 
-## 4. Matching Model
+## 4. Model Architecture and Feature Engineering
 
 ### Features
 
@@ -350,6 +350,48 @@ is chosen when no candidate is likely) and multi-match S1 in the same way.
 
 ---
 
+## 7. Any Other Relevant Information
+
+**Fair play and data**
+- No external data, databases, APIs, geocoding or downloaded datasets are used.
+- Every lookup table (US and Indian states, French regions and departments, street and legal-form abbreviations,
+  honorifics) is hand-written code in `src/normalize.py`.
+- The Indic-to-Latin dictionary (541 token mappings) is learned from the training ground truth only
+  (`learn_translit.py`).
+
+**Models and licences**
+
+| model | licence | parameters | role |
+|---|---|---|---|
+| LightGBM (pruner, stage 1, stage 2) | MIT | – | final matcher |
+| `intfloat/multilingual-e5-small` | MIT | 117.7M | cross-encoder (group CE) and dense bi-encoder (group DI) in the final model |
+| `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` | Apache-2.0 | 118M | tested only (CE2); not in the final model |
+| `FacebookAI/xlm-roberta-base` | MIT | 279M | tested only (CE3); not in the final model |
+
+All are far below the 8B-parameter limit. The weights are downloaded from the Hugging Face hub by the Kaggle
+kernels; there is no other network access.
+
+**Countries**
+- Country is never a model feature and is treated as an open set. Blocking and retrieval run per country, because
+  the training data has no cross-country links.
+- France has no labels. It is handled by LOCO validation, unsupervised per-country vocabularies, French address and
+  legal-form tables, the France decoding rules, and the self-training blend chosen by a leaderboard A/B test.
+
+**Compute**
+- Laptop (Windows 11, 16 CPU cores, 15 GB RAM, no GPU) for everything except two GPU steps.
+- The GPU steps ran as Kaggle kernels on 2 x T4: the cross-encoder (4.82 h) and dense retrieval (84.6 min).
+- Heaviest laptop step: `train.py --final` at 33 min and 8.9 GB peak RAM.
+
+**Reproducibility**
+- `code/business_entity_resolution/README.md` gives the exact order of commands with measured run times.
+- `requirements.txt` pins every version, including the Kaggle image's.
+- `src/models/` holds the two final models (`models_v9.pkl`, `models_v11pl.pkl`) and `MANIFEST.json` with their
+  hashes and the hashes of both output files.
+- `output/candidate_pairs.tsv` is exactly the set of pairs the final model scored: the scored pairs and the
+  candidate file were checked against each other, and every match is a candidate.
+
+---
+
 ## Appendix
 
 ### A. Code Artefacts
@@ -359,8 +401,8 @@ is chosen when no candidate is likely) and multi-match S1 in the same way.
   build` → `train.py --final` (v11pl) → `predict.py --rescore --countries France` → `blend_fr.py` (France rules and
   `caps.py` included).
 - `README.md` has the exact commands, inputs and outputs, and measured run times.
-- `requirements.txt` (laptop) and `kaggle_requirements.txt` (GPU kernels) pin versions.
-- `models/` holds both final models (`models_v9.pkl`, `models_v11pl.pkl`) and a manifest with the hashes of the
+- `requirements.txt` pins versions, for the laptop and (as a commented section) for the Kaggle GPU image.
+- `src/models/` holds both final models (`models_v9.pkl`, `models_v11pl.pkl`) and a manifest with the hashes of the
   models and output files.
 
 ### B. Additional Results

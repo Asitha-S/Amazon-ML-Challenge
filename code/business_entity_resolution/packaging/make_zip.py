@@ -10,9 +10,9 @@ Layout written:
     <team>_submission.zip
     |-- output/matching_results.tsv, output/candidate_pairs.tsv      (from --sub)
     |-- code/business_entity_resolution/
-    |     |-- src/ (all .py of src/ and tests/, kaggle_ce/ -> src/kaggle_ce/, analysis/ -> src/analysis/)
-    |     |-- models/<models file>, models/MANIFEST.json
-    |     |-- README.md, requirements.txt, kaggle_requirements.txt   (from packaging/)
+    |     |-- src/ (all .py of src/ and tests/, kaggle_ce/ -> src/kaggle_ce/, analysis/ -> src/analysis/,
+    |     |         the final models + MANIFEST.json -> src/models/)
+    |     |-- README.md, requirements.txt   (from packaging/)
     `-- Documentation_template.md                                   (from packaging/)
 
 Checks (the zip is not written if one fails):
@@ -150,24 +150,25 @@ def main():
     if fail:
         print("NOT WRITTEN:\n  " + "\n  ".join(fail))
         sys.exit(1)
-    # write the zip
+    # write the zip (exact challenge layout; explicit directory entries for every folder)
+    base = "code/business_entity_resolution"
+    files = [(mr, "output/matching_results.tsv"), (cp, "output/candidate_pairs.tsv")]
+    for sub_dir, dst in (("src", "src"), ("kaggle_ce", "src/kaggle_ce"), ("analysis", "src/analysis")):
+        for p in sorted(glob.glob(os.path.join(CODE, sub_dir, "**", "*.py"), recursive=True)):
+            if "__pycache__" not in p:
+                files.append((p, f"{base}/{dst}/{os.path.relpath(p, os.path.join(CODE, sub_dir)).replace(os.sep, '/')}"))
+    for x in [models] + extra:  # the final models live with the code: src/models/
+        files.append((x, f"{base}/src/models/{os.path.basename(x)}"))
+    files += [(os.path.join(HERE, "README.md"), f"{base}/README.md"),
+              (os.path.join(HERE, "requirements.txt"), f"{base}/requirements.txt"),
+              (os.path.join(HERE, "Documentation_template.md"), "Documentation_template.md")]
+    dirs = sorted({"/".join(d.split("/")[:i]) + "/" for _, d in files for i in range(1, d.count("/") + 1)})
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
-        z.write(mr, "output/matching_results.tsv")
-        z.write(cp, "output/candidate_pairs.tsv")
-        base = "code/business_entity_resolution"
-        for sub_dir, dst in (("src", "src"), ("kaggle_ce", "src/kaggle_ce"), ("analysis", "src/analysis")):
-            for p in sorted(glob.glob(os.path.join(CODE, sub_dir, "**", "*.py"), recursive=True)):
-                if "__pycache__" in p:
-                    continue
-                z.write(p, f"{base}/{dst}/{os.path.relpath(p, os.path.join(CODE, sub_dir)).replace(os.sep, '/')}")
-        z.write(models, f"{base}/models/{os.path.basename(models)}")
-        for x in extra:
-            z.write(x, f"{base}/models/{os.path.basename(x)}")
-        z.writestr(f"{base}/models/MANIFEST.json", json.dumps(manifest, indent=1, default=str))
-        for f, dst in (("README.md", f"{base}/README.md"), ("requirements.txt", f"{base}/requirements.txt"),
-                       ("kaggle_requirements.txt", f"{base}/kaggle_requirements.txt"),
-                       ("Documentation_template.md", "Documentation_template.md")):
-            z.write(os.path.join(HERE, f), dst)
+        for d in dirs:
+            z.writestr(zipfile.ZipInfo(d), "")
+        for src_path, dst in files:
+            z.write(src_path, dst)
+        z.writestr(f"{base}/src/models/MANIFEST.json", json.dumps(manifest, indent=1, default=str))
     print(f"wrote {out} ({os.path.getsize(out) / 1e6:.0f} MB)")
 
 
